@@ -58,7 +58,10 @@ const TOPE = 650e3; // las reglas de la cuenta rechazan registros mayores, y uno
 export function crearSincro({ nube, uid, alCambiar, alEstado, alGrande }) {
   let parar = null, listo = false, subiendo = false, otra = false, vivo = true, reloj, cadena = Promise.resolve();
   const estado = async (e) => vivo && alEstado(e, await db.porSubir());
-  const reintentar = (x) => { console.error(x); clearTimeout(reloj); if (!vivo) return; estado('error'); reloj = setTimeout(() => { if (parar) subir(); else escuchar(); }, 45e3); };
+  const reintentar = (x) => { console.error(x); clearTimeout(reloj); if (!vivo) return; estado('error'); reloj = setTimeout(async () => {
+    try { if ((await nube.sesion())?.uid !== uid) return estado('sesion'); } catch { /* sin internet: se sigue intentando */ }
+    if (vivo) { if (parar) subir(); else escuchar(); }
+  }, 45e3); };
   async function subir() {
     if (!vivo || !listo) return estado(listo ? 'bien' : 'conectando');
     if (subiendo) { otra = true; return; }
@@ -90,12 +93,13 @@ export function crearSincro({ nube, uid, alCambiar, alEstado, alGrande }) {
     cadena = cadena.then(async () => {
       const c = await db.meta('cuenta'); if (!vivo || !c) return;
       parar = nube.escuchar(uid, c.cursor || 0, (regs, cursor, alDia) => {
-        cadena = cadena.then(async () => {
+        const paso = cadena.then(async () => {
           if (!vivo) return;
           if (regs.length && await aplicar(regs, { cursor, uid })) await alCambiar();
           // Primero se baja y se combina; solo entonces se sube.
           if (alDia) { const era = listo; listo = true; if (!era) await alCambiar(true); subir(); }
-        }).catch(reintentar);
+        });
+        cadena = paso.catch(() => {}); return paso; // si falla, nube.js para y se vuelve a empezar desde lo guardado
       }, (x) => { parar = null; listo = false; reintentar(x); });
     }).catch(reintentar);
   }

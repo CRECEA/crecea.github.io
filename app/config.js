@@ -1,9 +1,11 @@
-// Datos públicos del proyecto de Firebase (no son secretos: la seguridad está en firestore.rules y App Check).
-// Con `firebase: null` la app funciona sin cuentas, solo en el dispositivo.
+// Datos públicos del proyecto de Supabase (no son secretos: la seguridad está en supabase.sql).
+// Con `url` vacía la app funciona sin cuentas, solo en el dispositivo.
 export const CONFIG = {
-  firebase: null, // { apiKey, authDomain, projectId, appId }
-  recaptcha: '', // clave de sitio de reCAPTCHA Enterprise; sin ella no hay lector con IA
-  modelo: 'gemini-3.5-flash-lite',
+  url: 'https://vhnpfxrtbickaqxuosmn.supabase.co',
+  clave: 'sb_publishable_8MjoRiFev2Bqlr4lk4G96Q_5Qe_rFs0', // clave publicable («sb_publishable_…»), nunca la secreta
+  ia: false, // lector de fotos y PDF
+  correos: false, // «Olvidé mi contraseña»: necesita un servicio de correo propio
 };
-export const hayNube = () => !!CONFIG.firebase;
-export const hayIA = () => hayNube() && !!CONFIG.recaptcha;
+export const hayNube = () => !!CONFIG.url;
+export const hayIA = () => hayNube() && CONFIG.ia;
+export const hayCorreos = () => hayNube() && CONFIG.correos;

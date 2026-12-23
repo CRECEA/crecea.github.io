@@ -1,6 +1,6 @@
 import * as L from './logica.js';
 import * as db from './db.js';
-import { hayNube, hayIA } from './config.js';
+import { hayNube, hayIA, hayCorreos } from './config.js';
 import { aplicar, cuadrar, vincular, crearSincro } from './sincro.js';
 import { valido } from './fusion.js';
 import { encoger, leerArchivos } from './importa.js';
@@ -207,43 +207,46 @@ function bienvenida() {
     await crearNegocio({ nombre: d.nombre.trim(), telefono: d.telefono.trim(), web: d.web.trim(), logo: im.valor || '' });
   });
 }
-const camposAcceso = (crear, correo = '') => h`<label class="c">Correo<input name="correo" type="email" value="${correo}" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label><label class="c">Contraseña<input name="clave" type="password" autocomplete="${crear ? 'new-password' : 'current-password'}">${crear && h`<small>Mínimo 8 letras o números.</small>`}</label>`;
+const camposAcceso = (crear, correo = '') => h`<label class="c">Correo<input name="correo" type="email" value="${correo}" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false"></label><label class="c">Contraseña<input name="clave" type="password" autocomplete="${crear ? 'new-password' : 'current-password'}">${crear && h`<small>Mínimo 8 letras o números.${!hayCorreos() && ' Anótala: por ahora no se puede recuperar.'}</small>`}</label>`;
 function pantallaAcceso() {
   const crear = S.acceso === 'crear' && !S.cuenta;
   marco(h`<h1>${crear ? 'Tu negocio, en todos tus dispositivos' : 'Entra a tu cuenta'}</h1><p class="sub">${crear ? 'Crea tu cuenta y vende desde el teléfono o la computadora con el mismo inventario.' : 'Tu inventario y tus ventas aparecerán aquí.'}</p>
     <form id="acceso" class="alta" novalidate>${camposAcceso(crear, S.cuenta?.correo)}<p class="err" role="alert"></p><button class="b p">${crear ? 'Crear mi cuenta' : 'Entrar'}</button></form>
-    <div class="fila" style="gap:6px 22px">${crear ? h`<button class="txt" data-a="acceso" data-id="entrar">Ya tengo cuenta</button><button class="txt" data-a="demo">Probar con una tienda de ejemplo</button><button class="txt" data-a="sin-cuenta">Seguir sin cuenta</button>` : h`${!S.cuenta && h`<button class="txt" data-a="acceso" data-id="crear">Crear una cuenta</button>`}<button class="txt" data-a="olvido">Olvidé mi contraseña</button>`}</div>`);
+    <div class="fila" style="gap:6px 22px">${crear ? h`<button class="txt" data-a="acceso" data-id="entrar">Ya tengo cuenta</button><button class="txt" data-a="demo">Probar con una tienda de ejemplo</button><button class="txt" data-a="sin-cuenta">Seguir sin cuenta</button>` : h`${!S.cuenta && h`<button class="txt" data-a="acceso" data-id="crear">Crear una cuenta</button>`}${hayCorreos() && h`<button class="txt" data-a="olvido">Olvidé mi contraseña</button>`}`}</div>`);
   formulario('#acceso', (d) => acceder(d, crear));
 }
 /* cuenta */
-let sincro = null, soltar = null;
+let sincro = null, soltar = null, intento = 0, abierta = false;
 const usarNube = () => import('./nube.js');
 async function conNube(fn) { const n = await usarNube().catch(() => error('No hay internet. Conéctate para continuar.')); try { return await fn(n); } catch (x) { if (x instanceof L.ErrorVenta) throw x; const m = n.mensaje(x); if (!m) console.error(x); error(m || 'No se pudo conectar con tu cuenta. Inténtalo otra vez.'); } }
 async function acceder({ correo, clave }, crear) {
   correo = correo.trim();
   if (!/^\S+@\S+\.\S+$/.test(correo)) error('Revisa el correo.');
   if (crear ? clave.length < 8 : !clave) error(crear ? 'Usa una contraseña de al menos 8 letras o números.' : 'Escribe tu contraseña.');
-  const u = await conNube((n) => (crear ? n.registrar(correo, clave) : n.entrar(correo, clave)));
+  desconectar(); // nada de la sesión anterior puede seguir en marcha con la nueva
+  let u; try { u = await conNube((n) => (crear ? n.registrar(correo, clave) : n.entrar(correo, clave))); } catch (x) { conectar(); throw x; }
   if (S.cuenta && S.cuenta.uid !== u.uid) { await conNube((n) => n.salir()); error(`En este dispositivo hay datos de ${S.cuenta.correo}. Entra con esa cuenta o cierra su sesión primero.`); }
   if (!S.cuenta && !(await vincular(u, crear))) { canal?.postMessage('cuenta'); location.reload(); return; }
-  S.nube = ''; S.buscando = !crear; S.sinCuenta = false; desconectar();
+  S.nube = ''; S.buscando = !crear; S.sinCuenta = false;
   if (dlg.open) cerrar();
   canal?.postMessage('cuenta'); await refrescar(); conectar();
-  avisar(crear ? 'Cuenta creada. Confírmala desde tu correo.' : 'Entraste a tu cuenta');
+  avisar(crear ? 'Cuenta creada' : 'Entraste a tu cuenta');
 }
-function desconectar() { sincro?.parar(); sincro = null; soltar?.(); soltar = null; }
+function desconectar() { intento++; abierta = false; sincro?.parar(); sincro = null; soltar?.(); soltar = null; }
 // Una sola pestaña sincroniza; las demás se enteran por el canal.
 function conectar() {
-  if (!S.cuenta || !hayNube() || soltar) return;
+  if (!S.cuenta || !hayNube() || abierta) return;
+  abierta = true; const mio = ++intento, vale = () => mio === intento;
   const abrir = async () => {
     const nube = await usarNube(), u = await nube.sesion();
-    if (!S.cuenta) return;
+    if (!S.cuenta || !vale()) return;
     if (u?.uid !== S.cuenta.uid) return alEstado('sesion', 0);
     sincro = crearSincro({ nube, uid: u.uid, alEstado, alGrande: () => avisar('Un registro es demasiado grande y se queda solo en este dispositivo.'), alCambiar: async (primera) => { if (primera) S.buscando = false; canal?.postMessage('cambio'); await repintar(); } });
   };
-  const turno = () => new Promise((ok) => { soltar = ok; abrir().catch((x) => { console.error(x); alEstado('error', 0); setTimeout(() => { if (soltar === ok) { desconectar(); conectar(); } }, 45e3); }); });
+  const turno = () => new Promise((ok) => { if (!vale()) return ok(); soltar = ok; abrir().catch((x) => { if (!vale()) return; console.error(x); alEstado('error', 0); setTimeout(() => vale() && reconectar(), 45e3); }); });
   if (navigator.locks) navigator.locks.request('crecea-sincro', turno); else turno();
 }
+const reconectar = () => { desconectar(); conectar(); };
 function alEstado(e, faltan) {
   const antes = S.nube; S.nube = e; S.faltan = faltan; canal?.postMessage({ nube: e, faltan });
   verNube(); if (e === 'sesion' && antes !== e && !dlg.open) pintar();
@@ -253,15 +256,21 @@ async function salirCuenta() {
   const faltan = await db.porSubir();
   confirmar('¿Cerrar sesión?', faltan ? `Hay ${plural(faltan, 'cambio', 'cambios')} sin subir a tu cuenta. Si cierras sesión ahora, se pierden. Conéctate a internet y espera a que diga «Guardado en tu cuenta».` : 'Tus datos quedan guardados en tu cuenta y se borran de este dispositivo.', faltan ? 'Cerrar y perder cambios' : 'Cerrar sesión', async () => {
     desconectar(); await usarNube().then((n) => n.salir()).catch(console.error);
-    await db.transaccion(async (t) => t.vaciaTodo()); delete localStorage.crecea_negocio; canal?.postMessage('cuenta'); location.hash = ''; location.reload();
+    await db.transaccion(async (t) => t.vaciaTodo()); delete localStorage.crecea_negocio;
+    for (const k of Object.keys(localStorage)) if (k.startsWith('crecea_sesion')) delete localStorage[k]; // aunque el servidor no responda
+    canal?.postMessage('cuenta'); location.hash = ''; location.reload();
   });
 }
+const cambiarClave = () => dialogo({
+  titulo: 'Cambiar la contraseña', cuerpo: h`<label class="c">Contraseña nueva<input name="clave" type="password" autocomplete="new-password"><small>Mínimo 8 letras o números.</small></label><label class="c">Repítela<input name="otra" type="password" autocomplete="new-password"></label>`, pie: h`<button class="b p" style="flex:1">Guardar contraseña</button>`,
+  alEnviar: async (d) => { if (d.clave.length < 8) error('Usa al menos 8 letras o números.'); if (d.clave !== d.otra) error('Las dos contraseñas no coinciden.'); await conNube((n) => n.cambiarClave(d.clave)); cerrar(); avisar('Contraseña cambiada'); },
+});
 const olvido = () => dialogo({
   titulo: 'Cambiar la contraseña', cuerpo: h`<p>Te enviamos un enlace para crear una nueva.</p><label class="c">Correo<input name="correo" type="email" value="${$('#acceso')?.elements.correo.value || S.cuenta?.correo}" autocomplete="email"></label>`, pie: h`<button class="b p" style="flex:1">Enviar enlace</button>`,
   alEnviar: async (d) => { if (!/^\S+@\S+\.\S+$/.test(d.correo.trim())) error('Revisa el correo.'); await conNube((n) => n.recuperar(d.correo.trim())); cerrar(); avisar('Si hay una cuenta con ese correo, el enlace ya va en camino'); },
 });
 const dialogoCuenta = (modo = 'crear') => { const crear = modo === 'crear' && !S.cuenta; dialogo({
-  titulo: crear ? 'Crear tu cuenta' : 'Entrar a tu cuenta', cuerpo: h`<p>${S.cuenta ? 'Escribe tu contraseña para seguir guardando en tu cuenta.' : `${S.negocio.demo ? 'La tienda de ejemplo se cerrará.' : `Lo que ya tienes en ${S.negocio.nombre} se añade a tu cuenta.`}`}</p>${camposAcceso(crear, S.cuenta?.correo)}<div class="fila" style="gap:6px 22px">${!S.cuenta && h`<button type="button" class="txt" data-a="cuenta" data-id="${crear ? 'entrar' : 'crear'}">${crear ? 'Ya tengo cuenta' : 'Crear una cuenta'}</button>`}${!crear && h`<button type="button" class="txt" data-a="olvido">Olvidé mi contraseña</button>`}</div>`,
+  titulo: crear ? 'Crear tu cuenta' : 'Entrar a tu cuenta', cuerpo: h`<p>${S.cuenta ? 'Escribe tu contraseña para seguir guardando en tu cuenta.' : `${S.negocio.demo ? 'La tienda de ejemplo se cerrará.' : `Lo que ya tienes en ${S.negocio.nombre} se añade a tu cuenta.`}`}</p>${camposAcceso(crear, S.cuenta?.correo)}<div class="fila" style="gap:6px 22px">${!S.cuenta && h`<button type="button" class="txt" data-a="cuenta" data-id="${crear ? 'entrar' : 'crear'}">${crear ? 'Ya tengo cuenta' : 'Crear una cuenta'}</button>`}${!crear && hayCorreos() && h`<button type="button" class="txt" data-a="olvido">Olvidé mi contraseña</button>`}</div>`,
   pie: h`<button class="b p" style="flex:1">${crear ? 'Crear mi cuenta' : 'Entrar'}</button>`, alEnviar: (d) => acceder(d, crear),
 }); };
 // Llegaron cambios de otro dispositivo: no se interrumpe un diálogo ni lo que se está escribiendo.
@@ -441,7 +450,7 @@ function importar() {
     titulo: 'Subir tu inventario',
     cuerpo: h`<div id="i-pide"><p>${ia ? 'Sube una foto de tu lista, un PDF, un Excel o lo que tengas. El asistente lo lee y tú lo revisas antes de guardar.' : 'Sube tu lista en Excel (.xlsx) o CSV. La revisas antes de guardar.'}</p>
       <label class="suelta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M5 19h14"/></svg><b>Elegir archivos</b><small>${ia ? 'Foto, captura, PDF, Excel, Word o CSV' : 'Excel o CSV'}</small><input type="file" name="archivos" multiple class="sr" ${ia ? '' : h`accept=".xlsx,.xlsm,.csv,.tsv,.txt,.json"`}></label>
-      <p class="gris">${ia ? 'Las fotos, los PDF y los Word los lee Gemini, de Google, que puede usarlos para mejorar sus servicios. Los Excel y CSV con títulos se leen aquí mismo, sin enviarse.' : hayIA() ? 'Con tu cuenta, el asistente también lee fotos y PDF.' : 'El archivo se lee en este dispositivo: no se envía a ningún sitio.'} <button type="button" class="txt" data-a="plantilla" style="padding:0">Descargar una plantilla</button></p></div>
+      <p class="gris">${ia ? 'Las fotos, los PDF y los Word los lee un servicio externo de inteligencia artificial. Los Excel y CSV con títulos se leen aquí mismo, sin enviarse.' : hayIA() ? 'Con tu cuenta, el asistente también lee fotos y PDF.' : 'El archivo se lee en este dispositivo: no se envía a ningún sitio.'} <button type="button" class="txt" data-a="plantilla" style="padding:0">Descargar una plantilla</button></p></div>
       <div id="i-lee" class="lee" hidden role="status"><div class="saltos" aria-hidden="true"><i></i><i></i><i></i></div><p></p></div><div id="i-res"></div>`,
     pie: h`<button type="button" class="b" id="i-otro" hidden>Elegir otro</button><button class="b p" id="i-ok" hidden>Guardar en mi inventario</button>`,
     alPintar: (f) => {
@@ -603,7 +612,7 @@ function ajustes() {
   const n = S.negocio, f = n.fiscal;
   return h`<div class="cab"><h1>Ajustes</h1></div>
   ${seccion('Tu negocio', 'Aparece en tus notas de entrega. Si no tienes página web, tus clientes verán el enlace a tu WhatsApp.', h`<div class="lista"><div class="lin"><span>Nombre</span><b>${n.nombre}</b></div><div class="lin"><span>Logo</span><span>${n.logo ? logo() : h`<button class="txt" data-a="editar-negocio">Añadir</button>`}</span></div><div class="lin"><span>WhatsApp</span><span>${n.telefono || '—'}</span></div><div class="lin"><span>Página web</span><span>${n.web ? h`<a target="_blank" rel="noopener" href="${L.enlaceNegocio(n)}">${n.web.replace(/^https?:\/\//i, '')}</a>` : h`<button class="txt" data-a="editar-negocio" data-id="web">Añadir</button>`}</span></div><div class="lin"><span>Datos fiscales</span><span>${f?.rif || 'Sin registrar'}</span></div></div><button class="b" data-a="editar-negocio">Editar</button>`)}
-  ${hayNube() && seccion('Tu cuenta', 'Con tu correo y tu contraseña usas el mismo inventario en cualquier dispositivo. Sin internet la app sigue funcionando y se pone al día al volver.', S.cuenta ? h`<div class="lista"><div class="lin"><span>Correo</span><b>${S.cuenta.correo}</b></div><div class="lin"><span>Estado</span><span class="nube e-${S.nube}">${textoNube()}</span></div></div><div class="fila">${S.nube === 'sesion' && h`<button class="b p" data-a="cuenta" data-id="entrar">Volver a entrar</button>`}<button class="b" data-a="olvido">Cambiar contraseña</button><button class="b" data-a="salir">Cerrar sesión</button></div>` : h`<div class="fila"><button class="b p" data-a="cuenta">Crear cuenta</button><button class="b" data-a="cuenta" data-id="entrar">Ya tengo cuenta</button></div>`)}
+  ${hayNube() && seccion('Tu cuenta', 'Con tu correo y tu contraseña usas el mismo inventario en cualquier dispositivo. Sin internet la app sigue funcionando y se pone al día al volver.', S.cuenta ? h`<div class="lista"><div class="lin"><span>Correo</span><b>${S.cuenta.correo}</b></div><div class="lin"><span>Estado</span><span class="nube e-${S.nube}">${textoNube()}</span></div></div><div class="fila">${S.nube === 'sesion' && h`<button class="b p" data-a="cuenta" data-id="entrar">Volver a entrar</button>`}<button class="b" data-a="cambiar-clave">Cambiar contraseña</button><button class="b" data-a="salir">Cerrar sesión</button></div>` : h`<div class="fila"><button class="b p" data-a="cuenta">Crear cuenta</button><button class="b" data-a="cuenta" data-id="entrar">Ya tengo cuenta</button></div>`)}
   ${seccion('Cobros', 'Elige qué métodos aceptas. Las deudas siempre se guardan en dólares.', h`<div class="lista">${L.METODOS.map((m) => h`<label class="chk"><input type="checkbox" data-metodo="${m.id}" ${n.metodos.includes(m.id) && 'checked'}>${m.nombre}</label>`)}</div><label class="chk"><input type="checkbox" data-credito ${n.credito && 'checked'}>Permitir ventas a crédito</label>`)}
   ${seccion('Clave para los costos', 'Oculta costos y ganancias a quien use la app contigo. Protege la pantalla, pero no cifra los datos del dispositivo.', n.clave ? h`<p>Clave activada. ${S.abierto ? 'Ahora se ven los costos.' : 'Los costos están ocultos.'}</p><div class="fila"><button class="b" data-a="${S.abierto ? 'bloquear' : 'desbloquear'}">${S.abierto ? 'Ocultar costos' : 'Ver costos'}</button><button class="b" data-a="quitar-clave">Quitar clave</button></div>` : h`<button class="b" data-a="poner-clave">Crear clave</button>`)}
   ${seccion('Copia de seguridad', S.cuenta ? 'Tus datos ya están en tu cuenta. Una copia te sirve para guardarlos también por tu lado.' : 'Todo vive en este dispositivo. Si se daña o borras los datos del navegador, solo podrás recuperarlo con una copia.', h`<p>${n.respaldo ? `Última copia: ${fecha(n.respaldo)}, ${hora(n.respaldo)}.` : 'Aún no has guardado ninguna.'}</p><div class="fila"><button class="b p" data-a="respaldar">Guardar copia</button><button class="b" data-a="restaurar">Recuperar una copia</button></div><p class="gris">Guárdala fuera del teléfono: en Google Drive o en tu correo. Incluye tus costos.</p>`)}
@@ -711,7 +720,7 @@ const A = {
   desbloquear: () => pedirClave('Ver costos', 'Ver costos', abrirCostos), 'quitar-clave': () => pedirClave('Quitar clave', 'Quitar clave', async () => { S.abierto = false; await guardarNegocio({ clave: null }); avisar('Clave quitada'); }),
   respaldar: () => conPermiso(respaldar), restaurar: () => (S.negocio ? conPermiso(restaurar) : restaurar()),
   devolver: async (id) => { await guardar(async (t) => t.pon('ventas', L.devolver(await t.dame('ventas', id), ctx()))); verVenta(id); avisar('Devolución registrada'); },
-  acceso: (m) => { S.acceso = m; bienvenida(); }, 'sin-cuenta': () => { S.sinCuenta = true; bienvenida(); }, 'con-cuenta': () => { S.sinCuenta = false; S.acceso = 'crear'; bienvenida(); }, cuenta: dialogoCuenta, olvido, salir: salirCuenta,
+  acceso: (m) => { S.acceso = m; bienvenida(); }, 'sin-cuenta': () => { S.sinCuenta = true; bienvenida(); }, 'con-cuenta': () => { S.sinCuenta = false; S.acceso = 'crear'; bienvenida(); }, cuenta: dialogoCuenta, olvido, 'cambiar-clave': cambiarClave, salir: salirCuenta,
   estadisticas: () => { S.tab = 'resumen'; S.est = 'mes'; S.ref = Date.now(); S.barra = null; location.hash = 'ventas'; },
   est: (k) => { S.est = k; S.barra = null; S.ref = Date.now(); pintar(); animaGraf(); }, ir: (n) => { S.ref = L.mueve(S.est, S.ref, +n); S.barra = null; pintar(); animaGraf(); },
   barra: (i) => { S.barra = S.barra === +i ? null : +i; pintar(); $(`[data-a=barra][data-id="${i}"]`)?.focus({ preventScroll: true }); },
@@ -744,7 +753,7 @@ canal?.addEventListener('message', ({ data: m }) => {
   if (m?.nube !== undefined) { S.nube = m.nube; S.faltan = m.faltan; return verNube(); }
   sincro?.subir(); repintar();
 });
-for (const x of ['online', 'offline']) addEventListener(x, () => { verNube(); if (x === 'online') sincro?.subir(); });
+for (const x of ['online', 'offline']) addEventListener(x, () => { verNube(); if (x === 'online') { if (sincro && S.nube !== 'sesion') sincro.subir(); else if (soltar) reconectar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sincro?.subir(); });
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalar = e; if (S.negocio && vista() === 'ajustes') pintar(); });
 
