@@ -55,19 +55,25 @@ export const vincular = (cuenta, nueva) => db.transaccion(async (t) => {
 });
 
 const TOPE = 650e3; // las reglas de la cuenta rechazan registros mayores, y uno solo frenaría a los demás
-// Quien creó su negocio en dos equipos antes de tener cuenta acaba con uno vacío repetido. Si hay otro con el mismo nombre
-// y con datos, el vacío se retira y el bueno hereda lo que le falte. Devuelve { vacío: bueno }.
-export const unirVacios = (igual) => db.transaccion(async (t) => {
-  const vivos = (await t.todos('negocios')).filter((n) => !n.baja && !n.demo), usado = new Map(), cambio = {};
-  for (const n of vivos) { let u = 0; for (const a of ['productos', 'ventas', 'clientes']) u += (await t.todos(a, n.id)).length; usado.set(n.id, u); }
-  for (const v of vivos) {
-    if (usado.get(v.id)) continue;
-    const b = vivos.find((n) => usado.get(n.id) && igual(n.nombre) === igual(v.nombre)); if (!b) continue;
-    const ahora = Date.now(), faltan = Object.fromEntries(['telefono', 'web', 'logo', 'fiscal'].filter((k) => !b[k] && v[k]).map((k) => [k, v[k]]));
-    if (Object.keys(faltan).length) t.pon('negocios', Object.assign(b, faltan, { actualizado: ahora }));
-    t.pon('negocios', { ...v, baja: ahora, actualizado: ahora }); cambio[v.id] = b.id;
+// Quien creó su negocio en dos equipos antes de tener cuenta acaba con uno vacío repetido. No se borra nada: el vacío solo
+// se esconde mientras siga vacío, por si otro equipo todavía tiene ventas suyas sin subir. Devuelve { vacío: bueno }.
+export async function repetidos(negocios, igual) {
+  const grupos = new Map(), r = {}; for (const n of negocios) { const k = igual(n.nombre); grupos.set(k, [...(grupos.get(k) || []), n]); }
+  for (const g of grupos.values()) {
+    if (g.length < 2) continue;
+    const usa = await Promise.all(g.map(async (n) => (await Promise.all(['productos', 'ventas', 'clientes'].map((a) => db.leer(a, n.id)))).some((l) => l.length))), bueno = g[usa.indexOf(true)];
+    if (bueno) g.forEach((n, i) => { if (!usa[i]) r[n.id] = bueno.id; });
   }
-  return cambio;
+  return r;
+}
+// El bueno hereda los datos que solo estaban en el vacío.
+export const heredar = (pares) => db.transaccion(async (t) => {
+  for (const [v, b] of Object.entries(pares)) {
+    const de = await t.dame('negocios', v), a = await t.dame('negocios', b), n = { ...a }; let cambio = false;
+    for (const k of ['telefono', 'web', 'logo']) if (!n[k] && de[k]) { n[k] = de[k]; cambio = true; }
+    for (const k in de.fiscal || {}) if (!n.fiscal?.[k] && de.fiscal[k]) { n.fiscal = { razon: '', rif: '', direccion: '', ...n.fiscal, [k]: de.fiscal[k] }; cambio = true; }
+    if (cambio) t.pon('negocios', { ...n, actualizado: Date.now() });
+  }
 });
 
 export function crearSincro({ nube, uid, alCambiar, alEstado, alGrande }) {

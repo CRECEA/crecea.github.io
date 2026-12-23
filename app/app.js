@@ -1,7 +1,7 @@
 import * as L from './logica.js';
 import * as db from './db.js';
 import { hayNube, hayIA, hayCorreos } from './config.js';
-import { aplicar, cuadrar, vincular, unirVacios, crearSincro } from './sincro.js';
+import { aplicar, cuadrar, vincular, repetidos, heredar, crearSincro } from './sincro.js';
 import { valido } from './fusion.js';
 import { encoger, leerArchivos } from './importa.js';
 
@@ -67,7 +67,9 @@ const foto = (p) => { const f = fotos.get(p.id); return f ? h`<img class="fo" sr
 
 async function cargar() {
   S.cuenta = (await db.meta('cuenta')) || null;
-  S.negocios = (await db.leer('negocios')).filter((n) => !n.baja);
+  const todos = (await db.leer('negocios')).filter((n) => !n.baja); S.repetidos = todos.length > 1 ? await repetidos(todos, (x) => plano(x).trim()) : {};
+  S.negocios = todos.filter((n) => !S.repetidos[n.id]);
+  if (S.repetidos[S.actual]) cambiarA(S.repetidos[S.actual]);
   // Cada pestaña conserva su negocio; si desaparece, no hereda carrito ni permisos.
   S.negocio = S.negocios.find((n) => n.id === S.actual) || S.negocios[0] || null;
   if (S.negocio?.id !== S.actual) { S.actual = S.negocio?.id; S.carro.clear(); S.abierto = false; }
@@ -232,14 +234,15 @@ async function acceder({ correo, clave }, crear) {
 // Termina de entrar con el usuario que devuelva `fn`. `falta` se llama si antes hay que verificar el correo.
 async function iniciar(fn, nueva, falta) {
   desconectar(); // nada de la sesión anterior puede seguir en marcha con la nueva
-  let u; try { u = await conNube(fn); } catch (x) { conectar(); throw x; }
-  if (u === sinVerificar || u.pendiente) { conectar(); return falta(u); }
-  if (S.cuenta && S.cuenta.uid !== u.uid) { await conNube((n) => n.salir()); error(`En este dispositivo hay datos de ${S.cuenta.correo}. Entra con esa cuenta o cierra su sesión primero.`); }
-  if (!S.cuenta && !(await vincular(u, nueva))) { canal?.postMessage('cuenta'); location.reload(); return; }
-  S.nube = ''; S.buscando = S.recien = !nueva; S.sinCuenta = false;
-  if (dlg.open) cerrar();
-  canal?.postMessage('cuenta'); await refrescar(); conectar();
-  avisar(nueva ? 'Cuenta creada' : 'Entraste a tu cuenta');
+  try {
+    const u = await conNube(fn);
+    if (u === sinVerificar || u.pendiente) { conectar(); return await falta(u); }
+    if (S.cuenta && S.cuenta.uid !== u.uid) { await conNube((n) => n.salir()); error(`En este dispositivo hay datos de ${S.cuenta.correo}. Entra con esa cuenta o cierra su sesión primero.`); }
+    if (!S.cuenta && !(await vincular(u, nueva))) { canal?.postMessage('cuenta'); location.reload(); return; }
+    S.nube = ''; S.buscando = S.recien = !nueva; S.sinCuenta = false;
+    canal?.postMessage('cuenta'); if (dlg.open) cerrar(); await refrescar();
+  } catch (x) { conectar(); throw x; }
+  conectar(); avisar(nueva ? 'Cuenta creada' : 'Entraste a tu cuenta');
 }
 const campoCodigo = h`<label class="c">Código<input name="codigo" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="········"><small>Llega en un minuto. Mira también en correo no deseado.</small></label>`;
 const leerCodigo = (t) => { const c = t.replace(/\D/g, ''); return c.length === 8 ? c : error('El código tiene 8 números.'); };
@@ -272,12 +275,9 @@ function conectar() {
 }
 // Tras bajar la cuenta se abre el negocio que tiene los datos, no uno vacío que ya estuviera en este equipo.
 async function elegirNegocio(recienEntrado) {
-  const cambio = await unirVacios((x) => plano(x).trim()); let destino = cambio[S.actual];
-  if (!destino && recienEntrado) {
-    const hay = async (n) => (await db.leer('productos', n.id)).length + (await db.leer('ventas', n.id)).length, ns = (await db.leer('negocios')).filter((n) => !n.baja), actual = ns.find((n) => n.id === S.actual);
-    if (!actual || !(await hay(actual))) for (const n of ns) if (n !== actual && await hay(n)) { destino = n.id; break; }
-  }
-  if (destino) cambiarA(destino);
+  await cargar(); if (Object.keys(S.repetidos).length) await heredar(S.repetidos);
+  if (!recienEntrado || S.productos.length || S.ventas.length) return;
+  for (const n of S.negocios) if (n.id !== S.actual && ((await db.leer('productos', n.id)).length || (await db.leer('ventas', n.id)).length)) return cambiarA(n.id);
 }
 const reconectar = () => { desconectar(); conectar(); };
 function alEstado(e, faltan) {
@@ -302,16 +302,15 @@ const olvido = () => dialogo({
   titulo: 'Recuperar tu contraseña', cuerpo: h`<p>Te enviamos un código para crear una nueva.</p><label class="c">Correo<input name="correo" type="email" value="${$('dialog form')?.elements.correo?.value || $('#acceso')?.elements.correo.value || S.cuenta?.correo}" autocomplete="email" inputmode="email" autocapitalize="off"></label>`, pie: h`<button class="b p" style="flex:1">Enviar código</button>`,
   alEnviar: async (d) => { const correo = d.correo.trim(); if (!/^\S+@\S+\.\S+$/.test(correo)) error('Revisa el correo.'); await conNube((n) => n.reenviar(correo, 'recovery')); dialogoNuevaClave(correo); },
 });
-const dialogoNuevaClave = (correo) => { let verificado = null; dialogo({
+const dialogoNuevaClave = (correo) => dialogo({
   titulo: 'Crea una contraseña nueva', cuerpo: h`<p>Si hay una cuenta con <b>${correo}</b>, el código ya va en camino.</p>${campoCodigo}<label class="c">Contraseña nueva<input name="clave" type="password" autocomplete="new-password"><small>Mínimo 8 letras o números.</small></label><button type="button" class="txt" data-reenviar></button>`, pie: h`<button class="b p" style="flex:1">Guardar y entrar</button>`,
   alPintar: (f) => { usaReenvio(f, correo, 'recovery'); f.elements.codigo.focus(); },
   alEnviar: async (d) => {
     const c = leerCodigo(d.codigo); if (d.clave.length < 8) error('Usa al menos 8 letras o números.');
-    // El código sirve una sola vez: si luego falla la contraseña, no se vuelve a pedir.
-    await iniciar(async (n) => { verificado ??= await n.verificar(correo, c, 'recovery'); try { await n.cambiarClave(d.clave); } catch (x) { if (x?.code !== 'same_password') throw x; } return verificado; }, false, () => error('No se pudo verificar. Pide otro código.'));
+    await iniciar((n) => n.cambiarConCodigo(correo, c, d.clave), false, () => error('No se pudo verificar. Pide otro código.'));
     avisar('Contraseña cambiada');
   },
-}); };
+});
 const dialogoCuenta = (modo = 'crear') => { const crear = modo === 'crear' && !S.cuenta; dialogo({
   titulo: crear ? 'Crear tu cuenta' : 'Entrar a tu cuenta', cuerpo: h`<p>${S.cuenta ? 'Escribe tu contraseña para seguir guardando en tu cuenta.' : `${S.negocio.demo ? 'La tienda de ejemplo se cerrará.' : `Lo que ya tienes en ${S.negocio.nombre} se añade a tu cuenta.`}`}</p>${camposAcceso(crear, S.cuenta?.correo)}<div class="fila" style="gap:6px 22px">${!S.cuenta && h`<button type="button" class="txt" data-a="cuenta" data-id="${crear ? 'entrar' : 'crear'}">${crear ? 'Ya tengo cuenta' : 'Crear una cuenta'}</button>`}${!crear && hayCorreos() && h`<button type="button" class="txt" data-a="olvido">Olvidé mi contraseña</button>`}</div>`,
   pie: h`<button class="b p" style="flex:1">${crear ? 'Crear mi cuenta' : 'Entrar'}</button>`, alEnviar: (d) => acceder(d, crear),
@@ -777,7 +776,7 @@ const A = {
   menos: (id) => { const n = S.carro.get(id) - 1; n > 0 ? S.carro.set(id, n) : S.carro.delete(id); pintarVenta(id); ($(`[data-a=menos][data-id="${id}"]`) || $(`.paso [data-a=mas][data-id="${id}"]`))?.focus({ preventScroll: true }); },
   tab: (t) => { S.tab = t; pintar(true); }, 'mas-ventas': () => { S.tope += 60; pintar(); }, 'ver-pocos': () => { S.filtro = 'pocos'; S.busca = ''; location.hash = 'inventario'; },
   cambiar: async (id) => { cambiarA(id); location.hash = 'inicio'; await refrescar(); },
-  'otro-negocio': () => dialogo({ titulo: 'Añadir otro negocio', cuerpo: campo('nombre', 'Nombre del negocio'), pie: h`<button class="b p" style="flex:1">Crear negocio</button>`, alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); await crearNegocio({ nombre: d.nombre.trim() }); cerrar(); } }),
+  'otro-negocio': () => dialogo({ titulo: 'Añadir otro negocio', cuerpo: campo('nombre', 'Nombre del negocio'), pie: h`<button class="b p" style="flex:1">Crear negocio</button>`, alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); if (S.negocios.some((n) => plano(n.nombre).trim() === plano(d.nombre).trim())) error('Ya tienes un negocio con ese nombre.'); await crearNegocio({ nombre: d.nombre.trim() }); cerrar(); } }),
   'borrar-producto': (id) => confirmar('¿Eliminar este producto?', 'Deja de aparecer en tu inventario. Las ventas que ya hiciste con él se conservan.', 'Eliminar', async () => { await guardar(async (t) => t.pon('productos', { ...(await t.dame('productos', id)), baja: Date.now(), actualizado: Date.now() })); S.carro.delete(id); pintar(); avisar('Producto eliminado'); }),
   plantilla: () => descargar('plantilla-crecea.csv', csv([['Nombre', 'Categoría', 'Cantidad', 'Costo', 'Detal', 'Mayor', 'Código', 'Mínimo'], ['Café molido 500 g', 'Alimentos', 24, '4,80', '7,00', '6,20', '', 3]]), 'text/csv'),
   instalar: async () => { instalar?.prompt(); await instalar?.userChoice; instalar = null; pintar(); },

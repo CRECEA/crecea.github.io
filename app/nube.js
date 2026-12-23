@@ -1,8 +1,8 @@
 // Única pieza que habla con Supabase: cuentas y registros. Se carga solo cuando hace falta.
 import { CONFIG } from './config.js';
 import { fusionar, paraNube, valido } from './fusion.js';
-let sb;
-async function sdk() { return (sb ??= (await import('./supabase/supabase.js')).createClient(CONFIG.url, CONFIG.clave, { auth: { storageKey: 'crecea_sesion', detectSessionInUrl: false } })); }
+let sb, crear;
+async function sdk() { crear ??= (await import('./supabase/supabase.js')).createClient; return (sb ??= crear(CONFIG.url, CONFIG.clave, { auth: { storageKey: 'crecea_sesion', detectSessionInUrl: false } })); }
 const TEXTOS = {
   user_already_exists: 'Ya hay una cuenta con ese correo. Entra con tu contraseña.', email_exists: 'Ya hay una cuenta con ese correo. Entra con tu contraseña.', email_address_invalid: 'Revisa el correo.', validation_failed: 'Revisa el correo.',
   invalid_credentials: 'El correo o la contraseña no son correctos.', weak_password: 'Usa una contraseña más larga, con letras y números.', same_password: 'Esa ya es tu contraseña. Escribe otra.',
@@ -21,6 +21,19 @@ export const registrar = async (email, password) => {
 export const verificar = async (email, token, type) => dato(bien(await (await sdk()).auth.verifyOtp({ email, token, type })).user);
 export const reenviar = async (email, type) => { const { auth } = await sdk(); bien(type === 'recovery' ? await auth.resetPasswordForEmail(email) : await auth.resend({ type, email })); };
 export const entrar = async (email, password) => dato(bien(await (await sdk()).auth.signInWithPassword({ email, password })).user);
+// Recuperar la contraseña usa una sesión aparte: así nunca toca la cuenta que esté abierta en otra pestaña.
+// El código sirve una sola vez; si después falla el cambio, se conserva para reintentar con el mismo.
+let aparte = null;
+export async function cambiarConCodigo(email, token, password) {
+  await sdk(); const clave = `${email} ${token}`;
+  if (aparte?.clave !== clave) {
+    const c = crear(CONFIG.url, CONFIG.clave, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'crecea_recuperar' } });
+    bien(await c.auth.verifyOtp({ email, token, type: 'recovery' })); aparte = { clave, c };
+  }
+  const { error } = await aparte.c.auth.updateUser({ password });
+  if (error && error.code !== 'same_password') { if (/session|jwt/i.test(`${error.code} ${error.name}`)) aparte = null; throw error; }
+  const u = await entrar(email, password); aparte = null; return u;
+}
 export const cambiarClave = async (password) => { bien(await (await sdk()).auth.updateUser({ password })); };
 export const salir = async () => { await (await sdk()).auth.signOut({ scope: 'local' }); };
 // Sin internet lanza un error en vez de decir que no hay sesión.
