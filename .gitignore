@@ -1,0 +1,5 @@
+.taste-skill/
+node_modules/
+*.csv
+*.pdf
+copia-crecea-*.json

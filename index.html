@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es-VE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crecea: inventario y ventas para tu negocio</title>
+<meta name="description" content="Lleva el inventario y las ventas de tu negocio en dólares y bolívares, desde el teléfono y sin internet. Empieza gratis.">
+<meta name="theme-color" content="#F3F9F7">
+<meta property="og:title" content="Crecea: inventario y ventas para tu negocio">
+<meta property="og:description" content="Vende en dólares, cobra en bolívares y ten tu inventario al día, incluso sin internet.">
+<link rel="canonical" href="https://crecea.github.io/">
+<meta property="og:url" content="https://crecea.github.io/">
+<meta property="og:image" content="https://crecea.github.io/compartir.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Crecea: vende en dólares, cobra en bolívares">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:type" content="website"><meta property="og:locale" content="es_VE">
+<link rel="icon" href="app/iconos/icono.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="app/iconos/apple.png">
+<link rel="preload" href="app/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="web.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="saltar" href="#contenido">Ir al contenido</a>
+<header class="barra">
+  <a class="marca" href="./" aria-label="Crecea, inicio"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="9" cy="53" r="6"/><circle cx="24" cy="38" r="10"/><circle cx="47" cy="17" r="15"/></svg>Crecea</a>
+  <nav aria-label="Principal"><a href="#funciones">Funciones</a><a href="#planes">Planes</a><a href="#preguntas">Preguntas</a><a class="abrir" href="app/">Abrir la app</a></nav>
+</header>
+<main id="contenido">
+<section class="hero">
+  <div class="hero-t">
+    <h1>Vende en dólares, cobra en bolívares</h1>
+    <p>Crecea lleva el inventario y las ventas de tu negocio desde el teléfono, incluso cuando se va el internet.</p>
+    <a class="btn" href="app/">Empezar gratis</a>
+  </div>
+  <div class="disco" aria-hidden="true"></div>
+  <figure class="tel" data-ui aria-label="Pantalla de inicio de Crecea con datos de ejemplo">
+    <div class="tel-c"><b>Bodega La Ceiba</b><span class="chip">$1 = Bs 948,46</span></div>
+    <div class="ui"><h3>Vendido hoy</h3><p class="ui-g">$22,70</p><p>Bs 21.530,13</p>
+      <div class="ui-b"><i style="--v:.65"></i><i style="--v:.25"></i><i style="--v:1"></i><i style="--v:.47"></i><i style="--v:.48"></i><i style="--v:.97"></i><i style="--v:.76"></i></div>
+      <div class="ui-d"><span>mié</span><span>jue</span><span>vie</span><span>sáb</span><span>dom</span><span>lun</span><b>Hoy</b></div></div>
+    <div class="ui"><h3>Se están acabando</h3><div class="ln"><span>Bolso de tela</span><em class="malo">Agotado</em></div><div class="ln"><span>Vela aromática</span><em>Quedan 2</em></div><div class="ln"><span>Chocolate de taza</span><em>Quedan 3</em></div></div>
+  </figure>
+</section>
+
+<section class="mixto" id="funciones" aria-labelledby="t-mixto">
+  <div class="mx-t"><h2 id="t-mixto">Pagó una parte en dólares y otra en bolívares</h2>
+  <p>Escribe cuánto te dio en efectivo y Crecea calcula el resto en bolívares con la tasa del día. Pruébalo aquí.</p></div>
+  <form class="calc" data-ui id="calc">
+    <label>Total de la venta en $<input id="k-total" inputmode="decimal" value="14,00" autocomplete="off"></label>
+    <label>Tasa en Bs<input id="k-tasa" inputmode="decimal" value="948,46" autocomplete="off"></label>
+    <label class="an">Te dio en efectivo $<input id="k-usd" inputmode="decimal" value="10,00" autocomplete="off"></label>
+    <output class="an" id="k-res" for="k-total k-tasa k-usd"><span>Falta por pago móvil</span><strong>Bs 3.793,84</strong><small>Son $4,00</small></output>
+  </form>
+</section>
+
+<section class="par" aria-labelledby="t-inv">
+  <div class="par-t"><h2 id="t-inv">Sabes qué queda y cuánto ganas</h2>
+    <p>Cada venta descuenta sola el producto. Guarda el precio al detal y al mayor, y recibe un aviso antes de quedarte sin nada que vender.</p>
+    <p>¿Alguien te ayuda a vender? Protege los costos con una clave y solo los verás tú.</p>
+    <p>Si ya tienes tu lista en Excel, la traes de una vez.</p></div>
+  <figure class="tabla ui" data-ui aria-label="Inventario de ejemplo">
+    <div class="tabla-c"><h3>Inventario</h3><label class="sw"><input type="checkbox" id="ver" checked>Ver costos</label></div>
+    <table id="inv"><thead><tr><th>Producto</th><th>Cantidad</th><th class="co">Costo</th><th>Detal</th><th class="ma">Mayor</th></tr></thead><tbody>
+      <tr><td>Café molido 500 g</td><td>24</td><td class="co"><span>$4,80</span></td><td>$7,00</td><td class="ma">$6,20</td></tr>
+      <tr><td>Miel de abeja 350 g</td><td>11</td><td class="co"><span>$4,00</span></td><td>$6,50</td><td class="ma">$5,50</td></tr>
+      <tr><td>Taza de peltre</td><td>14</td><td class="co"><span>$2,60</span></td><td>$5,00</td><td class="ma">$4,00</td></tr>
+      <tr><td>Vela aromática</td><td><em>Quedan 2</em></td><td class="co"><span>$3,00</span></td><td>$6,00</td><td class="ma">$4,80</td></tr>
+      <tr><td>Harina de maíz 1 kg</td><td>60</td><td class="co"><span>$0,95</span></td><td>$1,40</td><td class="ma">$1,20</td></tr></tbody></table>
+  </figure>
+</section>
+
+<section class="nota-s" aria-labelledby="t-nota">
+  <figure class="papel" data-ui aria-label="Nota de entrega de ejemplo">
+    <div class="ln"><b>Bodega La Ceiba</b><b>N.º 00001</b></div><p>Cliente: María Rivas</p>
+    <div class="ln"><span>2 × Café molido 500 g</span><span>$14,00</span></div><div class="ln"><span>1 × Taza de peltre</span><span>$5,00</span></div>
+    <div class="ln tt"><span>Total</span><span>$19,00</span></div><small>Documento no fiscal</small>
+  </figure>
+  <div class="par-t"><h2 id="t-nota">Entrega con una nota clara</h2>
+    <p>Al cobrar, envía la nota de entrega por WhatsApp, imprímela o guárdala en PDF. Lleva el nombre de tu negocio y el enlace a tu página o a tu WhatsApp.</p>
+    <p>¿Fías? Crecea lleva la cuenta en dólares y anota cada abono con la tasa del día en que te pagan.</p></div>
+</section>
+
+<section class="sin" aria-labelledby="t-sin">
+  <h2 id="t-sin">Se fue el internet. Sigues vendiendo.</h2>
+  <p>La app se abre y guarda todo en tu teléfono. Descarga una copia de seguridad cuando quieras y llévala a otro equipo.</p>
+</section>
+
+<section class="planes" id="planes" aria-labelledby="t-planes">
+  <div class="cab"><h2 id="t-planes">Empieza gratis y crece a tu ritmo</h2><p>Crecea está en pruebas: hoy todo lo que ya funciona está abierto y no pagas nada. Estos serán los planes.</p></div>
+  <div class="pl">
+    <article><h3>Gratis</h3><p class="pr">$0</p><p>Para poner orden desde hoy.</p><ul><li>Inventario con avisos de poca existencia</li><li>Ventas al detal y al mayor</li><li>Pagos mixtos y tasa del día</li><li>Funciona sin internet</li><li>Copias de seguridad</li></ul><a class="btn claro" href="app/">Empezar gratis</a></article>
+    <article class="pro"><h3>Pro</h3><p class="pr">$10 <span>al mes</span></p><p>Para vender todos los días. El que más te da por lo que pagas.</p><ul><li>Todo lo del plan Gratis</li><li>Notas de entrega para WhatsApp y PDF</li><li>Ventas a crédito, abonos y deudas</li><li>Costos protegidos con clave</li><li>Ganancias del mes y lista para Excel</li></ul><a class="btn" href="app/">Probar sin pagar</a></article>
+    <article><h3>Premium</h3><p class="pr">$25 <span>al mes</span></p><p>Para quien lleva más de un negocio.</p><ul><li>Todo lo del plan Pro</li><li>Varios negocios por separado</li><li>Próximamente: asistente con IA</li><li>Próximamente: varios teléfonos a la vez</li></ul><a class="btn claro" href="app/">Probar sin pagar</a></article>
+  </div>
+</section>
+
+<section class="faq" id="preguntas" aria-labelledby="t-faq">
+  <h2 id="t-faq">Antes de empezar</h2>
+  <div>
+    <details open><summary>¿Sirve si no tengo registro fiscal?</summary><p>Sí. Crecea emite notas de entrega, que no son facturas fiscales. Si más adelante te registras, puedes añadir tu RIF y tus datos para que aparezcan en la nota.</p></details>
+    <details><summary>¿Cómo la instalo?</summary><p>Ábrela en el navegador del teléfono. En Android, toca el menú y elige «Instalar app». En iPhone, toca Compartir y «Añadir a pantalla de inicio». No hace falta Play Store.</p></details>
+    <details><summary>¿Dónde quedan mis datos?</summary><p>En tu dispositivo. Nadie más los ve, tampoco nosotros. Por eso es importante guardar copias: si pierdes el teléfono sin una, no se pueden recuperar.</p></details>
+    <details><summary>¿Puedo usarla en dos teléfonos?</summary><p>Todavía no a la vez: cada equipo tiene sus propios datos. Puedes pasar todo de uno a otro con una copia de seguridad.</p></details>
+    <details><summary>¿Qué métodos de pago puedo anotar?</summary><p>Efectivo en dólares y bolívares, pago móvil, Binance, Zinli, Zelle y PayPal. Crecea registra el pago; el dinero lo recibes tú, como siempre.</p></details>
+  </div>
+</section>
+</main>
+<footer><div class="pie-a"><p>Tu próxima venta ya puede quedar anotada.</p><a class="btn menta" href="app/">Abrir Crecea</a></div><p class="nombre" aria-hidden="true">Crecea</p><p class="leg">Crecea, 2026. Los negocios y las cifras de esta página son ejemplos.</p></footer>
+<script type="module" src="web.js"></script>
+</body>
+</html>

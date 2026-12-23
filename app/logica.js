@@ -1,0 +1,229 @@
+// Reglas de dinero e inventario de Crecea. Sin pantalla ni base de datos: se prueban con `node --test pruebas/`.
+// Los importes son enteros en centavos (o céntimos de Bs). La tasa es un entero: Bs por $ × 10.000.
+
+export const METODOS = [
+  { id: 'efectivo_usd', nombre: 'Efectivo $', moneda: 'USD' },
+  { id: 'pago_movil', nombre: 'Pago móvil', moneda: 'VES' },
+  { id: 'efectivo_bs', nombre: 'Efectivo Bs', moneda: 'VES' },
+  { id: 'binance', nombre: 'Binance', moneda: 'USD' },
+  { id: 'zinli', nombre: 'Zinli', moneda: 'USD' },
+  { id: 'zelle', nombre: 'Zelle', moneda: 'USD' },
+  { id: 'paypal', nombre: 'PayPal', moneda: 'USD' },
+];
+export const metodo = (id) => METODOS.find((m) => m.id === id);
+
+const TASA = 10000;
+
+// «1.234,56», «1,234.56», «12,5» y «12.5» → número. Un solo separador con tres cifras detrás es de miles
+// en un precio («1.500»), pero decimal en una tasa («402.334»).
+export function leerNumero(texto, { tasa = false } = {}) {
+  let t = String(texto ?? '').replace(/[\s$]|Bs\.?/gi, '');
+  if (!/^\d[\d.,]*$|^[.,]\d+$/.test(t)) return null;
+  const punto = t.lastIndexOf('.'), coma = t.lastIndexOf(',');
+  let dec = -1;
+  if (punto >= 0 && coma >= 0) dec = Math.max(punto, coma);
+  else {
+    const p = Math.max(punto, coma);
+    const varias = p >= 0 && t.indexOf(t[p]) !== p;
+    const miles = !tasa && t.length - p - 1 === 3 && p > 0 && t.slice(0, p) !== '0';
+    if (p >= 0 && !varias && !miles) dec = p;
+  }
+  const limpio = (s) => s.replace(/[.,]/g, '');
+  const n = Number(dec < 0 ? limpio(t) : `${limpio(t.slice(0, dec)) || 0}.${limpio(t.slice(dec + 1)) || 0}`);
+  return Number.isFinite(n) ? n : null;
+}
+export const leerDinero = (t) => { const n = leerNumero(t); return n === null ? null : Math.round(n * 100 + 1e-6); };
+export const leerTasa = (t) => { const n = leerNumero(t, { tasa: true }); return n ? Math.round(n * TASA) : null; };
+export const leerEntero = (t) => { const n = leerNumero(t); return n !== null && Number.isInteger(n) ? n : null; };
+
+export const usdABs = (centavos, tasa) => Math.round((centavos * tasa) / TASA);
+export const bsAUsd = (centimos, tasa) => Math.round((centimos * TASA) / tasa);
+
+// Dólares que aporta cada pago de un mismo cobro. Los Bs se convierten acumulados: redondear pago a pago
+// dejaría saldar una venta con menos dinero si se parte en trozos pequeños.
+export function usdDePagos(pagos, tasa) {
+  let suma = 0, antes = 0;
+  return pagos.map((p) => {
+    if (metodo(p.metodo).moneda === 'USD') return p.monto;
+    suma += p.monto;
+    const hasta = bsAUsd(suma, tasa), este = hasta - antes;
+    antes = hasta;
+    return este;
+  });
+}
+// Lo que falta por pagar, expresado en la moneda del método `m`.
+export function montoFaltante(total, otros, m, tasa) {
+  const suma = (mon) => otros.filter((p) => metodo(p.metodo).moneda === mon).reduce((s, p) => s + p.monto, 0);
+  const falta = metodo(m).moneda === 'VES' ? usdABs(total - suma('USD'), tasa) - suma('VES') : total - usdDePagos(otros, tasa).reduce((s, x) => s + x, 0);
+  return Math.max(0, falta);
+}
+
+const fmt = new Intl.NumberFormat('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
+export const usd = (c) => `${c < 0 ? '−' : ''}$${fmt.format(Math.abs(c) / 100)}`;
+export const bs = (c) => `${c < 0 ? '−' : ''}Bs ${fmt.format(Math.abs(c) / 100)}`;
+export const importe = (c, moneda) => (moneda === 'VES' ? bs(c) : usd(c));
+export const paraCampo = (c) => (c / 100).toFixed(2).replace('.', ',');
+export const verTasa = (t) => (t / TASA).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+export const precioDe = (p, modo) => (modo === 'mayor' && p.mayor ? p.mayor : p.detal);
+
+export function totalDe(lineas, descuento = 0) {
+  const subtotal = lineas.reduce((s, l) => s + l.cant * l.precio, 0);
+  return { subtotal, descuento, total: subtotal - descuento };
+}
+
+export class ErrorVenta extends Error {}
+const exigir = (ok, mensaje) => { if (!ok) throw new ErrorVenta(mensaje); };
+
+function crearPago({ metodo: id, monto, tasa, tipo = 'cobro', ref = '' }, { uid, ahora }) {
+  const m = metodo(id);
+  exigir(m, 'Elige cómo pagó el cliente.');
+  exigir(Number.isInteger(monto) && monto > 0, `Escribe el monto de ${m.nombre}.`);
+  exigir(m.moneda === 'USD' || tasa > 0, 'Escribe la tasa del día para cobrar en bolívares.');
+  const enUsd = m.moneda === 'VES' ? bsAUsd(monto, tasa) : monto;
+  return { id: uid(), fecha: ahora, tipo, metodo: id, moneda: m.moneda, monto, tasa: tasa || null, usd: enUsd, ref };
+}
+
+export const pagado = (v) => v.pagos.reduce((s, p) => s + p.usd, 0);
+export const saldo = (v) => (v.estado === 'anulada' ? 0 : v.total - pagado(v));
+
+// Devuelve la venta, los productos con su existencia nueva y los movimientos. No guarda nada.
+export function crearVenta(datos, productos, ctx) {
+  const { lineas, descuento = 0, pagos = [], vuelto_por, cliente_id = null, credito = false, tasa = null, negocio_id, numero } = datos;
+  exigir(lineas.length, 'Añade al menos un producto.');
+  const cambiados = new Map();
+  const detalle = lineas.map((l) => {
+    const p = cambiados.get(l.producto_id) || productos.find((x) => x.id === l.producto_id);
+    exigir(p && !p.baja && p.negocio_id === negocio_id, 'Uno de los productos ya no existe.');
+    exigir(Number.isInteger(l.cant) && l.cant > 0, `Revisa la cantidad de ${p.nombre}.`);
+    exigir(p.stock >= l.cant, `Solo quedan ${p.stock} de ${p.nombre}.`);
+    cambiados.set(p.id, { ...p, stock: p.stock - l.cant, actualizado: ctx.ahora });
+    return { id: ctx.uid(), producto_id: p.id, nombre: p.nombre, cant: l.cant, modo: l.modo, precio: precioDe(p, l.modo), costo: p.costo ?? null };
+  });
+  const { subtotal, total } = totalDe(detalle, descuento);
+  exigir(Number.isInteger(descuento) && descuento >= 0, 'Revisa el descuento.');
+  exigir(total >= 0, 'El descuento es mayor que la venta.');
+  const cobros = pagos.map((p) => crearPago({ ...p, tasa }, ctx));
+  usdDePagos(cobros, tasa).forEach((x, i) => (cobros[i].usd = x));
+  const recibido = cobros.reduce((s, p) => s + p.usd, 0);
+  if (recibido < total) {
+    exigir(credito, `Faltan ${usd(total - recibido)} por cobrar.`);
+    exigir(cliente_id, 'Para dejar un saldo pendiente, elige el cliente.');
+  }
+  if (recibido > total) {
+    const m = metodo(vuelto_por);
+    exigir(m, 'Indica cómo das el vuelto.');
+    const sobra = recibido - total;
+    exigir(m.moneda === 'USD' || tasa > 0, 'Escribe la tasa del día para dar vuelto en bolívares.');
+    cobros.push({ id: ctx.uid(), fecha: ctx.ahora, tipo: 'vuelto', metodo: m.id, moneda: m.moneda, monto: -(m.moneda === 'VES' ? usdABs(sobra, tasa) : sobra), tasa, usd: -sobra, ref: '' });
+  }
+  const venta = { id: ctx.uid(), negocio_id, numero, fecha: ctx.ahora, actualizado: ctx.ahora, estado: 'vigente', cliente_id, tasa, lineas: detalle, subtotal, descuento, total, pagos: cobros, nota: null };
+  const movimientos = detalle.map((l) => mover(negocio_id, l.producto_id, -l.cant, 'venta', venta.id, ctx));
+  return { venta, productos: [...cambiados.values()], movimientos };
+}
+
+export const mover = (negocio_id, producto_id, cant, motivo, origen, { uid, ahora }) => ({ id: uid(), negocio_id, producto_id, cant, motivo, origen, fecha: ahora });
+
+export function abonar(venta, pago, ctx) {
+  exigir(venta.estado === 'vigente', 'Esta venta está anulada.');
+  const p = crearPago({ ...pago, tipo: 'abono' }, ctx);
+  exigir(p.usd > 0, 'El monto es demasiado pequeño.');
+  exigir(p.usd <= saldo(venta), `El abono supera la deuda de ${usd(saldo(venta))}.`);
+  return { ...venta, pagos: [...venta.pagos, p], actualizado: ctx.ahora };
+}
+
+// Anular no borra: devuelve la existencia y registra la salida del dinero cobrado.
+export function anularVenta(venta, productos, ctx) {
+  exigir(venta.estado === 'vigente', 'Esta venta ya estaba anulada.');
+  const cambiados = new Map();
+  for (const l of venta.lineas) {
+    const p = cambiados.get(l.producto_id) || productos.find((x) => x.id === l.producto_id);
+    if (p) cambiados.set(p.id, { ...p, stock: p.stock + l.cant, actualizado: ctx.ahora });
+  }
+  const devueltos = venta.pagos.map((p) => ({ ...p, id: ctx.uid(), fecha: ctx.ahora, tipo: 'devolucion', monto: -p.monto, usd: -p.usd }));
+  return {
+    venta: { ...venta, estado: 'anulada', anulada: ctx.ahora, actualizado: ctx.ahora, pagos: [...venta.pagos, ...devueltos] },
+    productos: [...cambiados.values()],
+    movimientos: venta.lineas.map((l) => mover(venta.negocio_id, l.producto_id, l.cant, 'anulación', venta.id, ctx)),
+  };
+}
+
+// Vendido y ganancia van por fecha de venta; lo cobrado, por fecha de cada pago.
+export function resumen(ventas, desde, hasta) {
+  const dentro = (f) => f >= desde && f < hasta;
+  const r = { ventas: 0, vendido: 0, ganancia: 0, sinCosto: 0, cobrado: 0, metodos: {} };
+  for (const v of ventas) {
+    if (v.estado === 'vigente' && dentro(v.fecha)) {
+      r.ventas++;
+      r.vendido += v.total;
+      r.ganancia += v.total - v.lineas.reduce((s, l) => s + (l.costo ?? 0) * l.cant, 0);
+      if (v.lineas.some((l) => l.costo === null)) r.sinCosto++;
+    }
+    for (const p of v.pagos) {
+      if (!dentro(p.fecha)) continue;
+      r.cobrado += p.usd;
+      const m = (r.metodos[p.metodo] ??= { monto: 0, usd: 0 });
+      m.monto += p.monto; m.usd += p.usd;
+    }
+  }
+  return r;
+}
+
+export function masVendidos(ventas, desde) {
+  const t = new Map();
+  for (const v of ventas) if (v.estado === 'vigente' && v.fecha >= desde)
+    for (const l of v.lineas) t.set(l.producto_id, { nombre: l.nombre, cant: (t.get(l.producto_id)?.cant || 0) + l.cant });
+  return [...t.values()].sort((a, b) => b.cant - a.cant);
+}
+
+export const poco = (p) => p.stock <= (p.minimo ?? 0);
+
+// 0414-123.45.67 → 584141234567
+export function telefonoWa(t) {
+  const d = String(t || '').replace(/\D/g, '').replace(/^00/, '');
+  return d.startsWith('0') ? `58${d.slice(1)}` : d.length === 10 && d.startsWith('4') ? `58${d}` : d;
+}
+export function enlaceNegocio(n) {
+  if (n.web) return /^https?:\/\//i.test(n.web) ? n.web : `https://${n.web}`;
+  return n.telefono ? `https://wa.me/${telefonoWa(n.telefono)}` : '';
+}
+
+export function leerCSV(texto) {
+  const t = texto.replace(/^\ufeff/, ''), primera = t.split(/\r?\n/, 1)[0];
+  const sep = [';', '\t', ','].sort((a, b) => primera.split(b).length - primera.split(a).length)[0];
+  const filas = [[]]; let c = '', q = false;
+  const cerrar = () => { filas.at(-1).push(c.trim()); c = ''; };
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    if (q) { if (x === '"' && t[i + 1] === '"') { c += '"'; i++; } else if (x === '"') q = false; else c += x; }
+    else if (x === '"' && !c) q = true;
+    else if (x === sep) cerrar();
+    else if (x === '\n') { cerrar(); filas.push([]); }
+    else if (x !== '\r') c += x;
+  }
+  cerrar();
+  return filas.filter((f) => f.some(Boolean));
+}
+
+const COLUMNAS = {
+  nombre: /^(nombre|producto|descripci)/, codigo: /^(c[oó]digo|sku|ref)/, categoria: /^categor/,
+  stock: /^(cant|stock|existenc|unidades)/, costo: /^costo(?! (total|inv))|^precio (de )?costo/,
+  detal: /^(detal|precio( unitario| detal| de venta| venta)?$|pvp|venta)/, mayor: /^(mayor|precio (al |por )?mayor)/, minimo: /^m[ií]nimo/,
+};
+export function productosDeCSV(texto) {
+  const [cab = [], ...filas] = leerCSV(texto);
+  const col = {};
+  cab.forEach((h, i) => { for (const k in COLUMNAS) if (!(k in col) && COLUMNAS[k].test(h.toLowerCase())) { col[k] = i; break; } });
+  exigir('nombre' in col && 'detal' in col, 'El archivo necesita al menos las columnas «nombre» y «detal».');
+  const errores = [], productos = [];
+  filas.forEach((f, i) => {
+    const de = (k) => (k in col ? f[col[k]] ?? '' : '');
+    const p = { nombre: de('nombre'), codigo: de('codigo'), categoria: de('categoria'), detal: leerDinero(de('detal')),
+      costo: de('costo') ? leerDinero(de('costo')) : null, mayor: de('mayor') ? leerDinero(de('mayor')) : null,
+      stock: de('stock') ? leerEntero(de('stock')) : 0, minimo: de('minimo') ? leerEntero(de('minimo')) : 1 };
+    const malo = !p.nombre ? 'falta el nombre' : !p.detal ? 'falta el precio' : p.stock === null ? 'la cantidad no es un número entero'
+      : (de('costo') && p.costo === null) || (de('mayor') && p.mayor === null) || p.minimo === null ? 'hay un número que no se entiende' : '';
+    malo ? errores.push(`Fila ${i + 2}: ${malo}`) : productos.push(p);
+  });
+  return { productos, errores };
+}
