@@ -186,7 +186,7 @@ dialog::backdrop{opacity:0;transition:opacity .22s,overlay .22s allow-discrete,d
 .foto-el img{width:100%;height:100%;object-fit:contain}.foto-el svg,.suelta svg{width:28px;height:28px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .foto-el:hover>span,.foto-el:focus-within>span{box-shadow:0 0 0 4px rgb(var(--glow)/.35)}
 .nota-cta{background:var(--active);border-radius:var(--r);padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
-input.codigo{font-size:26px!important;letter-spacing:.32em;text-align:center;font-weight:600}
+input.codigo{font-size:26px!important;letter-spacing:.24em;text-align:center;font-weight:600}
 .alta{display:grid;gap:16px}.espera .b.p{opacity:.6;pointer-events:none}
 /* asistente */
 .suelta{display:grid;justify-items:center;gap:4px;padding:34px 16px;margin:16px 0;border-radius:var(--r);background:var(--active);text-align:center;cursor:pointer;transition:box-shadow .2s,transform .25s var(--ease)}

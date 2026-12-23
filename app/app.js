@@ -241,8 +241,8 @@ async function iniciar(fn, nueva, falta) {
   canal?.postMessage('cuenta'); await refrescar(); conectar();
   avisar(nueva ? 'Cuenta creada' : 'Entraste a tu cuenta');
 }
-const campoCodigo = h`<label class="c">Código<input name="codigo" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="······"><small>Llega en un minuto. Mira también en correo no deseado.</small></label>`;
-const leerCodigo = (t) => { const c = t.replace(/\D/g, ''); return c.length === 6 ? c : error('El código tiene 6 números.'); };
+const campoCodigo = h`<label class="c">Código<input name="codigo" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="········"><small>Llega en un minuto. Mira también en correo no deseado.</small></label>`;
+const leerCodigo = (t) => { const c = t.replace(/\D/g, ''); return c.length === 8 ? c : error('El código tiene 8 números.'); };
 // Botón «Enviar otro código», con espera de un minuto entre envíos.
 function usaReenvio(f, correo, tipo) {
   const b = $('[data-reenviar]', f); let quedan = 60, reloj;

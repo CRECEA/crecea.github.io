@@ -23,4 +23,5 @@ La app guarda siempre en el dispositivo (IndexedDB) y, si hay sesión, combina e
 - `app/paginas.js`: separa un PDF en páginas (texto si lo tiene, imagen si es un escaneo). `npm run pdf` regenera `app/pdf/`.
 - `lector/`: el asistente, un Worker de Cloudflare con Workers AI (gratis hasta 10.000 neuronas al día). Se publica con `npx wrangler deploy -c lector/wrangler.jsonc`. Máximo 30 páginas por persona y día (`usar_lector` en `supabase.sql`).
 - Si dos dispositivos venden sin internet a la vez, las dos ventas se conservan, pero pueden llevar el mismo número.
+- Correos: Supabase envía por Resend (`no-responder@crecea.tecnoding.com`, 100 al día gratis). Las plantillas están en `correos/`; llevan un código de 8 números, no un enlace, para que funcione dentro de la app instalada.
 - Supabase pausa los proyectos gratuitos tras 7 días sin uso.
