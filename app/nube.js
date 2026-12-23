@@ -57,4 +57,13 @@ export async function subir(uid, regs) {
   }
   if (quedan.length) throw new Error('Otro dispositivo está guardando a la vez.');
 }
-export async function leerProductos(partes) { return bien(await (await sdk()).functions.invoke('leer', { body: { partes } })); }
+// Una página: { imagen } o { texto }. El lector comprueba la sesión y el máximo diario.
+const LECTOR = {
+  sesion: 'Vuelve a entrar en tu cuenta para usar el asistente.', limite: 'Llegaste al máximo de páginas de hoy. Mañana puedes seguir, o sube un Excel.', agotado: 'El asistente llegó a su límite de hoy. Prueba mañana o sube un Excel.',
+  grande: 'La imagen es demasiado grande.', lectura: 'El asistente no pudo leer esta página. Prueba con una foto más nítida y de cerca.',
+};
+export async function leerProductos(parte) {
+  const { session } = bien(await (await sdk()).auth.getSession()); if (!session) throw Object.assign(new Error(LECTOR.sesion), { lector: true, parar: true });
+  const r = await fetch(CONFIG.lector, { method: 'POST', headers: { authorization: `Bearer ${session.access_token}`, 'content-type': 'application/json' }, body: JSON.stringify(parte), signal: AbortSignal.timeout(180e3) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(LECTOR[j.error] || LECTOR.lectura), { lector: true, parar: ['sesion', 'limite', 'agotado'].includes(j.error) }); return j;
+}

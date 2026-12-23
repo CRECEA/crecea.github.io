@@ -1,0 +1,13 @@
+{
+  // Lector con IA de Crecea. Publicar: npx wrangler deploy (dentro de esta carpeta).
+  "name": "crecea-lector",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "ai": { "binding": "AI" },
+  "vars": {
+    "SUPABASE_URL": "https://vhnpfxrtbickaqxuosmn.supabase.co",
+    "SUPABASE_CLAVE": "sb_publishable_8MjoRiFev2Bqlr4lk4G96Q_5Qe_rFs0",
+    "ORIGEN": "https://crecea.github.io"
+  }
+}

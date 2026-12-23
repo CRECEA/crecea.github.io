@@ -88,3 +88,17 @@ test('las estadísticas reparten las ventas por día, mes y año', () => {
   assert.equal(new Date(L.mueve('mes', new Date(2026, 2, 31).getTime(), -1)).getMonth(), 1);
   assert.equal(L.periodo('semana', new Date(2026, 11, 27)).desde, new Date(2026, 11, 21).getTime());
 });
+test('el texto de un PDF se ordena en filas y columnas', async () => {
+  const { filasDeTexto } = await import('../app/paginas.js'), t = (str, x, y, width) => ({ str, width, transform: [10, 0, 0, 10, x, y] });
+  assert.equal(filasDeTexto([t('5,00', 200, 700, 20), t('Taza', 10, 702, 22), t('azul', 35, 702, 20), t('Vaso', 10, 680, 22), t(' ', 0, 680, 3), t('3', 150, 680, 5)]), 'Taza azul | 5,00\nVaso | 3');
+});
+test('el lector convierte solo los precios en bolívares y no frena por una página', async () => {
+  const { productosDeIA, leerArchivos } = await import('../app/importa.js'), t = L.leerTasa('40'), x = { nombre: 'Cable', codigo: null, categoria: null, cantidad: 3, costo: 80, moneda_costo: 'VES', detal: 3, mayor: null, moneda_venta: 'USD' };
+  assert.deepEqual(productosDeIA({ productos: [x] }, t)[0], { nombre: 'Cable', codigo: '', categoria: '', stock: 3, costo: 200, detal: 300, mayor: null });
+  assert.throws(() => productosDeIA({ productos: [x] }, null), /tasa/); assert.equal(productosDeIA({ productos: [{ ...x, costo: null }] }, null)[0].detal, 300);
+  const txt = (n) => ({ name: 'lista.txt', size: 9, type: '', arrayBuffer: async () => new TextEncoder().encode(Array.from({ length: n }, (_, i) => `cosa ${i} ${'x'.repeat(3500)}`).join('\n')).buffer }), vistas = [];
+  const r = await leerArchivos([txt(6)], { tasa: t, preguntarIA: async (p) => { const k = p.texto.slice(0, 6); vistas.push(k); if (k === 'cosa 1') throw new Error('x'); return { productos: [{ ...x, nombre: k }] }; } });
+  assert.deepEqual(r.productos.map((p) => p.nombre), ['cosa 0', 'cosa 2', 'cosa 3', 'cosa 4', 'cosa 5']); assert.equal(vistas.filter((k) => k === 'cosa 1').length, 2); assert.match(r.avisos[0], /página 2/);
+  await assert.rejects(leerArchivos([txt(16)], { preguntarIA: async () => ({}) }), /máximo de 15/);
+  await assert.rejects(leerArchivos([txt(5)], { preguntarIA: async () => { throw Object.assign(new Error('cupo'), { parar: true }); } }), /cupo/);
+});

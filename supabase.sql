@@ -40,3 +40,24 @@ grant execute on function public.subir(uuid, jsonb) to authenticated;
 
 -- Avisa a los demás dispositivos de la misma persona.
 alter publication supabase_realtime add table public.registros;
+
+-- Lector con IA: cuántas páginas ha leído hoy cada persona. Devuelve false al llegar al máximo.
+create table public.lecturas (
+  usuario uuid not null references auth.users on delete cascade,
+  dia date not null,
+  n int not null,
+  primary key (usuario, dia)
+);
+alter table public.lecturas enable row level security;
+revoke all on public.lecturas from anon, authenticated;
+create function public.usar_lector() returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare yo uuid := auth.uid(); van int;
+begin
+  if yo is null then raise exception 'sin sesión' using errcode = '42501'; end if;
+  insert into public.lecturas as l (usuario, dia, n) values (yo, current_date, 1)
+    on conflict (usuario, dia) do update set n = l.n + 1 where l.n < 30 returning n into van;
+  return van is not null;
+end $$;
+revoke all on function public.usar_lector() from public, anon;
+grant execute on function public.usar_lector() to authenticated;
