@@ -95,6 +95,7 @@ test('el texto de un PDF se ordena en filas y columnas', async () => {
 test('el lector convierte solo los precios en bolívares y no frena por una página', async () => {
   const { productosDeIA, leerArchivos } = await import('../app/importa.js'), t = L.leerTasa('40'), x = { nombre: 'Cable', codigo: null, categoria: null, cantidad: 3, costo: 80, moneda_costo: 'VES', detal: 3, mayor: null, moneda_venta: 'USD' };
   assert.deepEqual(productosDeIA({ productos: [x] }, t)[0], { nombre: 'Cable', codigo: '', categoria: '', stock: 3, costo: 200, detal: 300, mayor: null });
+  assert.equal(productosDeIA({ productos: [{ ...x, moneda_costo: undefined, moneda_venta: 'VES' }] }, t)[0].costo, 200);
   assert.throws(() => productosDeIA({ productos: [x] }, null), /tasa/); assert.equal(productosDeIA({ productos: [{ ...x, costo: null }] }, null)[0].detal, 300);
   const txt = (n) => ({ name: 'lista.txt', size: 9, type: '', arrayBuffer: async () => new TextEncoder().encode(Array.from({ length: n }, (_, i) => `cosa ${i} ${'x'.repeat(3500)}`).join('\n')).buffer }), vistas = [];
   const r = await leerArchivos([txt(6)], { tasa: t, preguntarIA: async (p) => { const k = p.texto.slice(0, 6); vistas.push(k); if (k === 'cosa 1') throw new Error('x'); return { productos: [{ ...x, nombre: k }] }; } });

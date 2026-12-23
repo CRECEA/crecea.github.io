@@ -72,6 +72,8 @@ export async function encoger(blob, lado, { fondo, fondoSolido, calidad = 0.82 }
 const centavos = (n) => (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 1e8 ? Math.round(n * 100 + 1e-6) : null);
 export function productosDeIA(r, tasa) {
   if (!Array.isArray(r?.productos)) fallo('El asistente no pudo leer el archivo. Prueba con una foto más nítida.');
+  // Ante la duda, bolívares: si falta la moneda de un precio, vale la del otro; tomar Bs por dólares sería el error caro.
+  r = { productos: r.productos.map((p) => ({ ...p, moneda_costo: p.moneda_costo ?? p.moneda_venta, moneda_venta: p.moneda_venta ?? p.moneda_costo })) };
   const hayBs = r.productos.some((p) => (p.costo != null && p.moneda_costo === 'VES') || ((p.detal ?? p.mayor) != null && p.moneda_venta === 'VES'));
   if (hayBs && !tasa) fallo('Hay precios en bolívares. Pon la tasa del día y vuelve a intentarlo.');
   const precio = (n, moneda) => { const c = centavos(n); return c === null ? null : moneda === 'VES' ? Math.round((c * 1e4) / tasa) : c; }, tx = (s, m) => String(s ?? '').trim().slice(0, m);
