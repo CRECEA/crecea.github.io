@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://ve.dolarapi.com; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.google.com/images/cleardot.gif; connect-src 'self' https://ve.dolarapi.com https://*.googleapis.com https://www.google.com/recaptcha/; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Crecea</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#F3F9F7">
@@ -11,8 +11,10 @@
 <link rel="icon" href="iconos/icono.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="iconos/apple.png">
 <link rel="stylesheet" href="estilos.css">
+<script src="portada.js"></script>
 </head>
 <body>
+<div id="portada" aria-hidden="true"><div class="esc"><i class="bo b1"></i><i class="bo b2"></i><span class="vx"><span class="vy"><i class="bo b3"></i></span></span></div><b>Crecea</b><i class="ola"></i></div>
 <div id="raiz"><noscript>Crecea necesita JavaScript para funcionar.</noscript></div>
 <dialog id="dialogo" aria-labelledby="d-titulo"></dialog>
 <div id="aviso" role="status" aria-live="polite"></div>

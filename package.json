@@ -1,1 +1,10 @@
-{"name":"crecea","private":true,"type":"module","scripts":{"test":"node --test pruebas/*.test.mjs"}}
+{
+  "name": "crecea",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test pruebas/*.test.mjs",
+    "nube": "esbuild nube-src/base.js nube-src/ia.js --bundle --splitting --chunk-names=comun --format=esm --minify --target=es2022 --legal-comments=none --outdir=app/firebase"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "firebase": "13.5.1" }
+}

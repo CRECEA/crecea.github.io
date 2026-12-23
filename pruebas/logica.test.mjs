@@ -49,9 +49,12 @@ test('ganancia con descuento y productos sin costo', () => {
 });
 test('Bs exige tasa', () => assert.throws(() => L.crearVenta({ ...base, tasa: null, lineas: [{ producto_id: 'a', cant: 1, modo: 'detal' }], pagos: [{ metodo: 'pago_movil', monto: 100 }] }, P(), ctx()), /tasa/));
 test('importa CSV con punto y coma, comillas y filas malas', () => {
-  const r = L.productosDeCSV('\ufeffNombre;Categoría;Cant.;Costo unitario;Precio unitario;Costo inventario\r\n"Reloj; negro";Relojes;4;12,50;25;50\r\nSin precio;X;1;2;;2\r\n');
-  assert.deepEqual(r.productos[0], { nombre: 'Reloj; negro', codigo: '', categoria: 'Relojes', detal: 2500, costo: 1250, mayor: null, stock: 4, minimo: 1 });
-  assert.deepEqual(r.errores, ['Fila 3: falta el precio']);
+  const r = L.productosDeTabla(L.leerCSV('\ufeffNombre;Categoría;Cant.;Costo unitario;Precio unitario;Costo inventario\r\n"Reloj; negro";Relojes;4;12,50;25;50\r\nSin precio;X;1;2;;2\r\nMala;X;1,5;2;3;2\r\n'));
+  assert.deepEqual(r.productos[0], { nombre: 'Reloj; negro', codigo: '', categoria: 'Relojes', detal: 2500, costo: 1250, mayor: null, stock: 4 });
+  assert.equal(r.productos[1].detal, null); assert.deepEqual(r.errores, ['Fila 4: la cantidad no es un número entero']);
+  const treinta = L.productosDeTabla([['Tienda'], ['Costo total de inventario:', '3698'], ['Creado', 'Código del producto', 'Nombre', 'Categoría', 'Notas', 'Cant.', 'Costo unitario', 'Precio unitario', 'Costo inventario', 'Precio inventario'], ['1 oct', '', 'Taza', 'Hogar', '', '3', '2.50', '6', '7.50', '18']]);
+  assert.deepEqual(treinta.productos, [{ nombre: 'Taza', codigo: '', categoria: 'Hogar', detal: 600, costo: 250, mayor: null, stock: 3 }]);
+  assert.equal(L.productosDeTabla([['hola', 'mundo'], ['1', '2']]), null);
 });
 test('partir los bolívares en pagos pequeños no regala dinero', () => {
   const t = L.leerTasa('100'), p = [{ id: 'x', negocio_id: 'n', nombre: 'X', detal: 2, stock: 9 }], d = { negocio_id: 'n', numero: 1, tasa: t, lineas: [{ producto_id: 'x', cant: 1, modo: 'detal' }] };
@@ -71,4 +74,17 @@ test('teléfonos y enlaces', () => {
 test('página web', () => {
   for (const w of ['', 'mitienda.com', 'https://mitienda.github.io/', 'instagram.com/mi_tienda', 'www.tienda.com.ve/a?b=1']) assert.ok(L.webValida(w), w);
   for (const w of ['no es web', 'mitienda', 'javascript:alert(1)', 'https://', 'yo@correo.com']) assert.ok(!L.webValida(w), w);
+});
+
+const venta = (y, m, d, total, estado = 'vigente') => ({ id: `${y}${m}${d}`, estado, fecha: new Date(y, m, d, 12).getTime(), total, lineas: [{ producto_id: 'a', nombre: 'A', cant: 1, precio: total, costo: 0 }], pagos: [] });
+test('las estadísticas reparten las ventas por día, mes y año', () => {
+  const vs = [venta(2026, 11, 21, 100), venta(2026, 11, 23, 300), venta(2026, 11, 27, 50), venta(2026, 11, 15, 80), venta(2026, 1, 3, 40), venta(2025, 11, 31, 70), venta(2026, 11, 22, 999, 'anulada')], ref = new Date(2026, 11, 23).getTime(), ya = new Date(2026, 11, 23, 18).getTime();
+  const s = L.estadistica(vs, 'semana', ref, ya); // del lunes 21 al domingo 27
+  assert.deepEqual(s.barras.map((b) => b.vendido), [100, 0, 300, 0, 0, 0, 50]); assert.equal(s.mejores[0].vendido, 300);
+  assert.equal(s.antes.vendido, 80); assert.equal(s.antes.curso, true);
+  const m = L.estadistica(vs, 'mes', ref, ya); assert.equal(m.barras.length, 31); assert.equal(m.total.vendido, 530);
+  const a = L.estadistica(vs, 'anio', ref, ya); assert.equal(a.barras.length, 12); assert.equal(a.barras[1].vendido, 40); assert.equal(a.total.vendido, 570); assert.equal(a.antes.vendido, 0);
+  const t = L.estadistica(vs, 'todo', ref, ya); assert.deepEqual(t.barras.map((b) => b.vendido), [70, 570]);
+  assert.equal(new Date(L.mueve('mes', new Date(2026, 2, 31).getTime(), -1)).getMonth(), 1);
+  assert.equal(L.periodo('semana', new Date(2026, 11, 27)).desde, new Date(2026, 11, 21).getTime());
 });

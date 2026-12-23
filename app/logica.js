@@ -97,7 +97,7 @@ export function crearVenta(datos, productos, ctx) {
     exigir(p && !p.baja && p.negocio_id === negocio_id, 'Uno de los productos ya no existe.');
     exigir(Number.isInteger(l.cant) && l.cant > 0, `Revisa la cantidad de ${p.nombre}.`);
     exigir(p.stock >= l.cant, `Solo quedan ${p.stock} de ${p.nombre}.`);
-    cambiados.set(p.id, { ...p, stock: p.stock - l.cant, actualizado: ctx.ahora });
+    cambiados.set(p.id, { ...p, stock: p.stock - l.cant });
     return { id: ctx.uid(), producto_id: p.id, nombre: p.nombre, cant: l.cant, modo: l.modo, precio: precioDe(p, l.modo), costo: p.costo ?? null };
   });
   const { subtotal, total } = totalDe(detalle, descuento);
@@ -133,19 +133,28 @@ export function abonar(venta, pago, ctx) {
 }
 
 // Anular no borra: devuelve la existencia y registra la salida del dinero cobrado.
+// Los identificadores son fijos: si dos dispositivos anulan la misma venta, cuenta una sola vez.
 export function anularVenta(venta, productos, ctx) {
   exigir(venta.estado === 'vigente', 'Esta venta ya estaba anulada.');
   const cambiados = new Map();
   for (const l of venta.lineas) {
     const p = cambiados.get(l.producto_id) || productos.find((x) => x.id === l.producto_id);
-    if (p) cambiados.set(p.id, { ...p, stock: p.stock + l.cant, actualizado: ctx.ahora });
+    if (p) cambiados.set(p.id, { ...p, stock: p.stock + l.cant });
   }
-  const devueltos = venta.pagos.map((p) => ({ ...p, id: ctx.uid(), fecha: ctx.ahora, tipo: 'devolucion', monto: -p.monto, usd: -p.usd }));
+  const devueltos = venta.pagos.map((p) => ({ ...p, id: `${p.id}-dev`, fecha: ctx.ahora, tipo: 'devolucion', monto: -p.monto, usd: -p.usd }));
   return {
     venta: { ...venta, estado: 'anulada', anulada: ctx.ahora, actualizado: ctx.ahora, pagos: [...venta.pagos, ...devueltos] },
     productos: [...cambiados.values()],
-    movimientos: venta.lineas.map((l) => mover(venta.negocio_id, l.producto_id, l.cant, 'anulación', venta.id, ctx)),
+    movimientos: venta.lineas.map((l) => mover(venta.negocio_id, l.producto_id, l.cant, 'anulación', venta.id, { ...ctx, uid: () => `${l.id}-dev` })),
   };
+}
+
+// Un abono hecho en otro dispositivo pudo llegar después de anular: ese dinero también hay que devolverlo.
+export const porDevolver = (v) => (v.estado === 'anulada' ? pagado(v) : Math.max(0, pagado(v) - v.total));
+export function devolver(venta, ctx) {
+  exigir(venta.estado === 'anulada' && pagado(venta) > 0, 'No hay dinero por devolver.');
+  const ya = new Set(venta.pagos.map((p) => p.id)), faltan = venta.pagos.filter((p) => p.tipo !== 'devolucion' && !ya.has(`${p.id}-dev`));
+  return { ...venta, actualizado: ctx.ahora, pagos: [...venta.pagos, ...faltan.map((p) => ({ ...p, id: `${p.id}-dev`, fecha: ctx.ahora, tipo: 'devolucion', monto: -p.monto, usd: -p.usd }))] };
 }
 
 // Vendido y ganancia van por fecha de venta; lo cobrado, por fecha de cada pago.
@@ -172,7 +181,7 @@ export function resumen(ventas, desde, hasta) {
 export function masVendidos(ventas, desde) {
   const t = new Map();
   for (const v of ventas) if (v.estado === 'vigente' && v.fecha >= desde)
-    for (const l of v.lineas) t.set(l.producto_id, { nombre: l.nombre, cant: (t.get(l.producto_id)?.cant || 0) + l.cant });
+    for (const l of v.lineas) t.set(l.producto_id, { id: l.producto_id, nombre: l.nombre, cant: (t.get(l.producto_id)?.cant || 0) + l.cant });
   return [...t.values()].sort((a, b) => b.cant - a.cant);
 }
 
@@ -209,22 +218,52 @@ export function leerCSV(texto) {
 const COLUMNAS = {
   nombre: /^(nombre|producto|descripci)/, codigo: /^(c[oó]digo|sku|ref)/, categoria: /^categor/,
   stock: /^(cant|stock|existenc|unidades)/, costo: /^costo(?! (total|inv))|^precio (de )?costo/,
-  detal: /^(detal|precio( unitario| detal| de venta| venta)?$|pvp|venta)/, mayor: /^(mayor|precio (al |por )?mayor)/, minimo: /^m[ií]nimo/,
+  detal: /^(detal|precio( unitario|( al| de)? detal| de venta| venta)?( \(?(\$|usd)\)?)?$|pvp|venta( unitaria)?$)/, mayor: /^(mayor|precio (al |por )?mayor)/, minimo: /^m[ií]nimo/,
 };
-export function productosDeCSV(texto) {
-  const [cab = [], ...filas] = leerCSV(texto);
-  const col = {};
-  cab.forEach((h, i) => { for (const k in COLUMNAS) if (!(k in col) && COLUMNAS[k].test(h.toLowerCase())) { col[k] = i; break; } });
-  exigir('nombre' in col && 'detal' in col, 'El archivo necesita al menos las columnas «nombre» y «detal».');
+// Busca la fila de títulos (puede haber un encabezado encima, como en las listas de Treinta). null si no la hay.
+export function productosDeTabla(filas) {
+  let col, desde = -1;
+  for (let i = 0; i < Math.min(filas.length, 40) && desde < 0; i++) {
+    col = {};
+    filas[i].forEach((h, j) => { for (const k in COLUMNAS) if (!(k in col) && COLUMNAS[k].test(String(h).trim().toLowerCase())) { col[k] = j; break; } });
+    if ('nombre' in col && 'detal' in col) desde = i + 1;
+  }
+  if (desde < 0) return null;
   const errores = [], productos = [];
-  filas.forEach((f, i) => {
+  filas.slice(desde).forEach((f, i) => {
     const de = (k) => (k in col ? f[col[k]] ?? '' : '');
-    const p = { nombre: de('nombre'), codigo: de('codigo'), categoria: de('categoria'), detal: leerDinero(de('detal')),
-      costo: de('costo') ? leerDinero(de('costo')) : null, mayor: de('mayor') ? leerDinero(de('mayor')) : null,
-      stock: de('stock') ? leerEntero(de('stock')) : 0, minimo: de('minimo') ? leerEntero(de('minimo')) : 1 };
-    const malo = !p.nombre ? 'falta el nombre' : !p.detal ? 'falta el precio' : p.stock === null ? 'la cantidad no es un número entero'
-      : (de('costo') && p.costo === null) || (de('mayor') && p.mayor === null) || p.minimo === null ? 'hay un número que no se entiende' : '';
-    malo ? errores.push(`Fila ${i + 2}: ${malo}`) : productos.push(p);
+    if (!f.some(Boolean)) return;
+    const p = { nombre: de('nombre').slice(0, 120), codigo: de('codigo'), categoria: de('categoria'), detal: leerDinero(de('detal')) || null,
+      costo: de('costo') ? leerDinero(de('costo')) : null, mayor: de('mayor') ? leerDinero(de('mayor')) || null : null,
+      stock: de('stock') ? leerEntero(de('stock')) : null };
+    if (de('minimo')) p.minimo = leerEntero(de('minimo')) ?? 1;
+    const malo = !p.nombre ? 'falta el nombre' : de('stock') && p.stock === null ? 'la cantidad no es un número entero'
+      : (de('costo') && p.costo === null) || (de('detal') && leerDinero(de('detal')) === null) ? 'hay un número que no se entiende' : '';
+    malo ? errores.push(`Fila ${desde + i + 1}: ${malo}`) : productos.push(p);
   });
   return { productos, errores };
+}
+
+/* períodos para las estadísticas */
+export function periodo(vista, ref, ventas = []) {
+  const d = new Date(ref), a = d.getFullYear(), m = d.getMonth(), dia = d.getDate(), t = (...x) => new Date(...x).getTime();
+  let cortes;
+  if (vista === 'semana') { const l = dia - ((d.getDay() + 6) % 7); cortes = [...Array(8)].map((_, i) => t(a, m, l + i)); }
+  else if (vista === 'mes') cortes = [...Array(new Date(a, m + 1, 0).getDate() + 1)].map((_, i) => t(a, m, 1 + i));
+  else if (vista === 'anio') cortes = [...Array(13)].map((_, i) => t(a, i, 1));
+  else { const p = ventas.reduce((x, v) => Math.min(x, new Date(v.fecha).getFullYear()), a); cortes = [...Array(a - p + 2)].map((_, i) => t(p + i, 0, 1)); }
+  return { desde: cortes[0], hasta: cortes.at(-1), barras: cortes.slice(0, -1).map((x, i) => ({ desde: x, hasta: cortes[i + 1] })) };
+}
+export const mueve = (vista, ref, n) => { const d = new Date(ref); return (vista === 'semana' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * n) : vista === 'mes' ? new Date(d.getFullYear(), d.getMonth() + n, 1) : new Date(d.getFullYear() + n, 0, 1)).getTime(); };
+// Compara con el período anterior; si el actual no ha terminado, con el mismo tramo del anterior.
+export function estadistica(ventas, vista, ref, ahora) {
+  const p = periodo(vista, ref, ventas), barras = p.barras.map((b) => ({ ...b, ...resumen(ventas, b.desde, b.hasta) })), total = resumen(ventas, p.desde, p.hasta);
+  let antes = null;
+  if (vista !== 'todo') { const q = periodo(vista, mueve(vista, ref, -1)), curso = ahora < p.hasta; 
+    const n = new Date(ahora), a = new Date(p.desde), b = new Date(q.desde), dias = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - a) / 864e5);
+    const corte = new Date(b.getFullYear(), b.getMonth(), b.getDate() + dias, n.getHours(), n.getMinutes(), n.getSeconds()).getTime();
+    antes = { curso, ...resumen(ventas, q.desde, curso ? Math.min(q.hasta, corte) : q.hasta) }; }
+  const semana = Array(7).fill(0), vivas = ventas.filter((v) => v.estado === 'vigente' && v.fecha >= p.desde && v.fecha < p.hasta);
+  for (const v of vivas) semana[new Date(v.fecha).getDay()] += v.total;
+  return { ...p, barras, total, antes, semana, mejores: barras.filter((b) => b.vendido > 0).sort((x, y) => y.vendido - x.vendido).slice(0, 5), productos: masVendidos(vivas, p.desde) };
 }
