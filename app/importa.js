@@ -29,8 +29,11 @@ const limpio = (s) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (t, x, d, n
 const textos = (xml, et) => [...xml.matchAll(new RegExp(`<${et}(?:\\s[^>]*)?>([\\s\\S]*?)</${et}>`, 'g'))].map((m) => limpio(m[1])).join('');
 // Un número de Excel llega con punto decimal y a veces con ruido (3.3333): se deja en dos decimales.
 const numero = (s) => { const n = Number(s); return s === '' || !Number.isFinite(n) ? s : Number.isInteger(n) ? String(n) : n.toFixed(2); };
-export async function tablasDeExcel(buf) {
+// Con `crudo` los números llegan como números, sin redondear: las fechas de Excel lo son.
+export async function hojasDeExcel(buf, crudo = false) {
   const z = await abrirZip(buf), hojas = z.nombres.filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => a.match(/\d+/) - b.match(/\d+/));
+  const atr = (s, a) => limpio(s.match(new RegExp(`\\b${a}="([^"]*)"`))?.[1] || ''), donde = new Map([...((await z.leer('xl/_rels/workbook.xml.rels')) || '').matchAll(/<Relationship\b[^>]*>/g)].map(([r]) => [atr(r, 'Id'), atr(r, 'Target').replace(/^\/?(xl\/)?/, 'xl/')]));
+  const nombres = new Map([...((await z.leer('xl/workbook.xml')) || '').matchAll(/<sheet\b[^>]*>/g)].map(([s]) => [donde.get(atr(s, 'r:id')), atr(s, 'name')]));
   const comunes = [...((await z.leer('xl/sharedStrings.xml')) || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textos(m[1].replace(/<rPh[\s\S]*?<\/rPh>/g, ''), 't'));
   const salida = [];
   for (const nombre of hojas) {
@@ -41,13 +44,22 @@ export async function tablasDeExcel(buf) {
         const letras = attr.match(/\br="([A-Z]+)\d+"/)?.[1], tipo = attr.match(/\bt="(\w+)"/)?.[1], v = textos(dentro, 'v');
         const col = letras ? [...letras].reduce((s, l) => s * 26 + l.charCodeAt(0) - 64, 0) - 1 : celdas.length;
         if (col > 200) continue;
-        celdas[col] = (tipo === 's' ? comunes[v] ?? '' : tipo === 'inlineStr' ? textos(dentro, 't') : tipo === 'str' ? v : numero(v)).replace(/\s+/g, ' ').trim();
+        celdas[col] = (tipo === 's' ? comunes[v] ?? '' : tipo === 'inlineStr' ? textos(dentro, 't') : tipo === 'str' ? v : crudo && v !== '' && Number.isFinite(+v) ? +v : numero(v));
+        if (typeof celdas[col] === 'string') celdas[col] = celdas[col].replace(/\s+/g, ' ').trim();
       }
       if (celdas.some(Boolean)) filas.push(Array.from(celdas, (c) => c ?? ''));
     }
-    if (filas.length) salida.push(filas);
+    if (filas.length) salida.push({ nombre: nombres.get(nombre) || '', filas });
   }
   return salida;
+}
+export const tablasDeExcel = async (buf) => (await hojasDeExcel(buf)).map((h) => h.filas);
+// Tablas de un Excel o CSV de ventas, con el nombre de su hoja.
+export async function tablasDeArchivo(a) {
+  const n = a.name.toLowerCase(); if (a.size > 20e6) fallo(`${a.name} pesa demasiado. El máximo es 20 MB.`);
+  if (/\.xls$/.test(n)) fallo('Ese Excel es del formato antiguo (.xls). Ábrelo y guárdalo como .xlsx.');
+  if (!/\.(xlsx|xlsm|csv|tsv|txt)$/.test(n)) fallo(`${a.name} no es un Excel ni un CSV. Descarga el reporte de ventas en Excel y sube ese archivo.`);
+  const buf = await a.arrayBuffer(); return /\.xls[xm]$/.test(n) ? hojasDeExcel(buf, true) : [{ nombre: '', filas: leerCSV(enTexto(buf)) }];
 }
 async function textoDeWord(buf) {
   const xml = (await (await abrirZip(buf)).leer('word/document.xml')) || '';

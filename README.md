@@ -20,6 +20,7 @@ La app guarda siempre en el dispositivo (IndexedDB) y, si hay sesión, combina e
 - `app/sincro.js` y `app/fusion.js`: cola de subida y reglas para unir cambios de varios dispositivos. Las existencias no se envían: se calculan sumando los movimientos.
 - `app/nube.js`: única pieza que habla con Supabase. `npm run nube` regenera `app/supabase/` tras actualizar la librería.
 - `app/importa.js`: lee Excel y CSV con títulos en el dispositivo. Fotos, PDF, Word y tablas sin títulos pasan por el asistente, y siempre se revisan antes de guardar.
+- `app/historial.js`: ventas de meses o años pasados desde Excel o CSV. Los identificadores salen del contenido (repetir un archivo no duplica); llevan `importada` con su lote para poder deshacerlo (`baja`) y nunca mueven existencias.
 - `app/paginas.js`: separa un PDF en páginas (texto si lo tiene, imagen si es un escaneo). `npm run pdf` regenera `app/pdf/`.
 - `lector/`: el asistente, un Worker de Cloudflare con Workers AI (gratis hasta 10.000 neuronas al día). Se publica con `npx wrangler deploy -c lector/wrangler.jsonc`. Máximo 30 páginas por persona y día (`usar_lector` en `supabase.sql`).
 - Si dos dispositivos venden sin internet a la vez, las dos ventas se conservan, pero pueden llevar el mismo número.

@@ -10,7 +10,11 @@ export const METODOS = [
   { id: 'zelle', nombre: 'Zelle', moneda: 'USD' },
   { id: 'paypal', nombre: 'PayPal', moneda: 'USD' },
 ];
-export const metodo = (id) => METODOS.find((m) => m.id === id);
+// Solo para ventas traídas de otra app: su nombre original va en `ref`.
+const OTRO = { id: 'otro', nombre: 'Otro', moneda: 'USD' };
+export const metodo = (id) => (id === 'otro' ? OTRO : METODOS.find((m) => m.id === id));
+export const nombrePago = (p) => (p.metodo === 'otro' && p.ref) || metodo(p.metodo)?.nombre || p.metodo;
+export const plano = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 const TASA = 10000;
 
@@ -137,7 +141,9 @@ export function abonar(venta, pago, ctx) {
 export function anularVenta(venta, productos, ctx) {
   exigir(venta.estado === 'vigente', 'Esta venta ya estaba anulada.');
   const cambiados = new Map();
-  for (const l of venta.lineas) {
+  // Una venta importada nunca salió de este inventario, así que tampoco vuelve a él.
+  const lineas = venta.importada ? [] : venta.lineas;
+  for (const l of lineas) {
     const p = cambiados.get(l.producto_id) || productos.find((x) => x.id === l.producto_id);
     if (p) cambiados.set(p.id, { ...p, stock: p.stock + l.cant });
   }
@@ -145,7 +151,7 @@ export function anularVenta(venta, productos, ctx) {
   return {
     venta: { ...venta, estado: 'anulada', anulada: ctx.ahora, actualizado: ctx.ahora, pagos: [...venta.pagos, ...devueltos] },
     productos: [...cambiados.values()],
-    movimientos: venta.lineas.map((l) => mover(venta.negocio_id, l.producto_id, l.cant, 'anulación', venta.id, { ...ctx, uid: () => `${l.id}-dev` })),
+    movimientos: lineas.map((l) => mover(venta.negocio_id, l.producto_id, l.cant, 'anulación', venta.id, { ...ctx, uid: () => `${l.id}-dev` })),
   };
 }
 
@@ -165,8 +171,9 @@ export function resumen(ventas, desde, hasta) {
     if (v.estado === 'vigente' && dentro(v.fecha)) {
       r.ventas++;
       r.vendido += v.total;
-      r.ganancia += v.total - v.lineas.reduce((s, l) => s + (l.costo ?? 0) * l.cant, 0);
-      if (v.lineas.some((l) => l.costo === null)) r.sinCosto++;
+      const sin = v.lineas.some((l) => l.costo === null); if (sin) r.sinCosto++;
+      // Un historial sin costos contaría todo lo vendido como ganancia.
+      if (!(sin && v.importada)) r.ganancia += v.total - v.lineas.reduce((s, l) => s + (l.costo ?? 0) * l.cant, 0);
     }
     for (const p of v.pagos) {
       if (!dentro(p.fecha)) continue;
@@ -181,11 +188,28 @@ export function resumen(ventas, desde, hasta) {
 export function masVendidos(ventas, desde) {
   const t = new Map();
   for (const v of ventas) if (v.estado === 'vigente' && v.fecha >= desde)
-    for (const l of v.lineas) t.set(l.producto_id, { id: l.producto_id, nombre: l.nombre, cant: (t.get(l.producto_id)?.cant || 0) + l.cant });
+    for (const l of v.lineas) if (!l.varios) { const id = l.producto_id || l.prod || `sin ${plano(l.nombre)}`; t.set(id, { id, nombre: l.nombre, cant: (t.get(id)?.cant || 0) + l.cant }); }
   return [...t.values()].sort((a, b) => b.cant - a.cant);
 }
 
 export const poco = (p) => p.stock <= (p.minimo ?? 0);
+
+// «v12345678» → «V-12.345.678», «J123456789» → «J-123456789». Lo que no se reconoce (un pasaporte) se deja como está.
+export function leerCedula(t) {
+  const x = String(t ?? '').trim().toUpperCase(), m = x.replace(/[\s.]/g, '').match(/^([VEJGCP])?-?(\d{5,10})(-\d)?$/); if (!m) return x.slice(0, 30);
+  return `${m[1] ? `${m[1]}-` : ''}${'JGCP'.includes(m[1] || '-') || m[3] ? m[2] : m[2].replace(/\B(?=(\d{3})+$)/g, '.')}${m[3] || ''}`;
+}
+export const verCedula = (c) => `${/^[JGC]-/.test(c) ? 'RIF' : 'C.I.'} ${c}`;
+const partesCedula = (c) => { const x = leerCedula(c).replace(/[\s.-]/g, ''), l = /^[A-Z]\d+$/.test(x) ? x[0] : ''; return [l, l ? x.slice(1) : x]; };
+export const claveCedula = (c) => partesCedula(c)[1];
+export function mismaCedula(a, b) {
+  const [p, m] = partesCedula(a), [q, n] = partesCedula(b); return !!m && m === n && (!p || !q || p === q);
+}
+// La cédula manda sobre el nombre: dos personas pueden llamarse igual.
+export function ubicaCliente(clientes, { nombre = '', cedula = '' }) {
+  const n = plano(nombre).replace(/\s+/g, ' ').trim(), igual = (c) => n && plano(c.nombre).replace(/\s+/g, ' ').trim() === n;
+  return (cedula && clientes.find((c) => c.cedula && mismaCedula(c.cedula, cedula))) || clientes.find((c) => igual(c) && (!cedula || !c.cedula)) || null;
+}
 
 // 0414-123.45.67 → 584141234567
 export function telefonoWa(t) {

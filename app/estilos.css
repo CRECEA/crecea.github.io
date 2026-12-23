@@ -198,6 +198,7 @@ input.codigo{font-size:26px!important;letter-spacing:.24em;text-align:center;fon
 .rc{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(68px,1fr));gap:8px}.rc label{display:grid;gap:3px;font-size:13px;color:var(--muted)}.rc input{padding:6px 9px!important;color:var(--text)}
 .rev:has([data-ok]:not(:checked)) :is(.rn,.rc,.fo),.omite .rev.ya{opacity:.4}
 .chk small{display:block}
+.hist,.hist>div{display:grid;gap:16px}.hist [hidden]{display:none}.hist details{border-top:1px solid var(--rule);padding-top:4px}.hist summary{cursor:pointer;padding:10px 0;font-weight:500;color:var(--accent)}.hist .tot-h{margin:0;display:block}
 /* estadísticas */
 .est{justify-content:space-between}.ir{display:flex;align-items:center;gap:4px}.ir b{font-weight:500;min-width:9.5em;text-align:center}.ir button{border:0;background:var(--surface);width:44px;height:44px;border-radius:50%;font-size:24px;line-height:1}.ir button:disabled{opacity:.3}
 .graf{margin-bottom:16px;grid-template-columns:minmax(210px,auto) 1fr}.graf .txt{color:var(--mint)}

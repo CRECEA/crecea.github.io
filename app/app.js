@@ -3,7 +3,8 @@ import * as db from './db.js';
 import { hayNube, hayIA, hayCorreos } from './config.js';
 import { aplicar, cuadrar, vincular, repetidos, heredar, crearSincro } from './sincro.js';
 import { valido } from './fusion.js';
-import { encoger, leerArchivos } from './importa.js';
+import { encoger, leerArchivos, tablasDeArchivo } from './importa.js';
+import * as H from './historial.js';
 
 /* ---------- utilidades ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -17,10 +18,12 @@ const uid = () => crypto.randomUUID();
 const ctx = () => ({ uid, ahora: Date.now() });
 const DIA = 864e5;
 const inicioDia = (d = new Date(), mas = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + mas).getTime();
-const fecha = (t) => new Date(t).toLocaleDateString('es-VE', { day: 'numeric', month: 'short', year: 'numeric' });
-const hora = (t) => new Date(t).toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit' });
+// Crear el formato en cada llamada es lento con miles de ventas.
+const FF = new Intl.DateTimeFormat('es-VE', { day: 'numeric', month: 'short', year: 'numeric' }), FH = new Intl.DateTimeFormat('es-VE', { hour: 'numeric', minute: '2-digit' });
+const fecha = (t) => FF.format(t);
+const hora = (t) => FH.format(t);
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
-const plano = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const { plano } = L;
 const LOGO = h`<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="9" cy="53" r="6"/><circle cx="24" cy="38" r="10"/><circle cx="47" cy="17" r="15"/></svg>`;
 const ICO = {
   inicio: 'M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z', vender: 'M4 5h2.2l1.9 10h9.6L20 8H7M9.5 19.5h.01M16.5 19.5h.01', inventario: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
@@ -79,7 +82,7 @@ async function cargar() {
   ponFotos(fs);
   S.productos = S.productos.filter((p) => !p.baja).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   S.clientes.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  S.ventas.sort((a, b) => b.fecha - a.fecha || b.numero - a.numero);
+  S.quitadas = new Set(S.ventas.filter((v) => v.baja).map((v) => v.id)); S.ventas = S.ventas.filter((v) => !v.baja).sort((a, b) => b.fecha - a.fecha || b.numero - a.numero);
 }
 async function refrescar() { await cargar(); pintar(); }
 async function guardar(fn) { const r = await db.transaccion(fn); canal?.postMessage('cambio'); sincro?.subir(); await refrescar(); return r; }
@@ -268,7 +271,7 @@ function conectar() {
     const nube = await usarNube(), u = await nube.sesion();
     if (!S.cuenta || !vale()) return;
     if (u?.uid !== S.cuenta.uid) return alEstado('sesion', 0);
-    sincro = crearSincro({ nube, uid: u.uid, alEstado, alGrande: () => avisar('Un registro es demasiado grande y se queda solo en este dispositivo.'), alCambiar: async (primera) => { if (primera) { await elegirNegocio(S.recien); S.buscando = S.recien = false; } canal?.postMessage('cambio'); await repintar(); } });
+    sincro = crearSincro({ nube, uid: u.uid, alEstado, alGrande: () => avisar('Un registro es demasiado grande y se queda solo en este dispositivo.'), alCambiar: async (primera) => { if (primera) { await elegirNegocio(S.recien); S.buscando = S.recien = false; canal?.postMessage('cambio'); await repintar(); } else repintarPronto(); } });
   };
   const turno = () => new Promise((ok) => { if (!vale()) return ok(); soltar = ok; abrir().catch((x) => { if (!vale()) return; console.error(x); alEstado('error', 0); setTimeout(() => vale() && reconectar(), 45e3); }); });
   if (navigator.locks) navigator.locks.request('crecea-sincro', turno); else turno();
@@ -316,11 +319,13 @@ const dialogoCuenta = (modo = 'crear') => { const crear = modo === 'crear' && !S
   pie: h`<button class="b p" style="flex:1">${crear ? 'Crear mi cuenta' : 'Entrar'}</button>`, alEnviar: (d) => acceder(d, crear),
 }); };
 // Llegaron cambios de otro dispositivo: no se interrumpe un diálogo ni lo que se está escribiendo.
-let pendiente = false;
+let pendiente = false, relojPinta;
+// Una importación grande llega en muchos lotes: se repinta una vez por tanda, no una por lote.
+const repintarPronto = () => { relojPinta ??= setTimeout(async () => { relojPinta = null; canal?.postMessage('cambio'); await repintar(); }, 700); };
 async function repintar() {
   if (dlg.open) { if (!pendiente) { pendiente = true; dlg.addEventListener('close', () => { pendiente = false; repintar(); }, { once: true }); } return; }
   const habia = S.negocio?.id; await cargar();
-  if (S.negocio && habia === S.negocio.id && $('#main')?.contains(document.activeElement) && document.activeElement.matches('input')) { if ($('#lista')) $('#lista').innerHTML = vista() === 'vender' ? listaVender() : listaInv(); return; }
+  if (S.negocio && habia === S.negocio.id && $('#main')?.contains(document.activeElement) && document.activeElement.matches('input')) { if ($('#lista')) $('#lista').innerHTML = listaDe(); return; }
   if (!S.negocio && $('#alta')) return;
   pintar();
 }
@@ -353,9 +358,11 @@ function inicio() {
 }
 const linTop = (p) => h`<div class="lin"><span class="con-f">${foto(p)}${p.nombre}</span><span>${plural(p.cant, 'unidad', 'unidades')}</span></div>`;
 const etStock = (p) => h`<span class="et ${p.stock <= 0 ? 'malo' : L.poco(p) ? 'ojo' : ''}">${p.stock < 0 ? `Faltan ${-p.stock}` : p.stock === 0 ? 'Agotado' : L.poco(p) ? `Quedan ${p.stock}` : p.stock}</span>`;
-const porCobrar = () => S.clientes.map((c) => ({ ...c, debe: S.ventas.filter((v) => v.cliente_id === c.id).reduce((s, v) => s + L.saldo(v), 0) })).filter((c) => c.debe > 0).sort((a, b) => b.debe - a.debe);
+const porCliente = (f) => { const m = new Map(); for (const v of S.ventas) if (v.cliente_id) m.set(v.cliente_id, f(m.get(v.cliente_id), v)); return m; };
+const porCobrar = () => { const m = porCliente((s = 0, v) => s + L.saldo(v)); return S.clientes.map((c) => ({ ...c, debe: m.get(c.id) || 0 })).filter((c) => c.debe > 0).sort((a, b) => b.debe - a.debe); };
 
 const coincide = (p) => { const q = plano(S.busca).split(/\s+/).filter(Boolean), t = plano(`${p.nombre} ${p.codigo} ${p.categoria}`); return q.every((x) => t.includes(x)); };
+const listaDe = () => ({ vender: listaVender, ventas: listaVentas, inventario: listaInv })[vista()]();
 const buscador = (que) => h`<input class="busca" type="search" data-busca value="${S.busca}" placeholder="${que}" aria-label="${que}">`;
 
 /* vender */
@@ -396,7 +403,7 @@ function cobrar() {
       <div id="c-pagos" style="display:grid;gap:10px"></div><button type="button" class="txt" id="c-otro">Añadir otro pago</button><div id="c-res" aria-live="polite"></div>
       <label class="c" id="c-vuelto">El vuelto lo doy en<select name="vuelto">${ms.map((m) => h`<option value="${m.id}">${m.nombre}</option>`)}</select></label>
       ${S.negocio.credito && h`<label class="chk"><input type="checkbox" name="credito">Dejar pendiente lo que falte</label>`}
-      <div class="campos"><label class="c">Cliente<input name="cliente" list="clientes" autocomplete="off" placeholder="Opcional"><datalist id="clientes">${S.clientes.map((c) => h`<option value="${c.nombre}">`)}</datalist></label>${campo('desc', 'Descuento en $', '', { modo: 'decimal' })}</div>`,
+      <div class="campos"><label class="c">Nombre y apellido<input name="cliente" list="clientes" autocomplete="off" maxlength="120" placeholder="Opcional"><datalist id="clientes">${S.clientes.map((c) => h`<option value="${c.nombre}">`)}</datalist></label>${campo('cedula', 'Cédula', '', { extra: h`maxlength="30" placeholder="Opcional"` })}${campo('desc', 'Descuento en $', '', { modo: 'decimal' })}</div>`,
     pie: h`<button class="b p" style="flex:1" id="c-ok">Registrar venta</button>`,
     alPintar: (f) => {
       const resumen = () => {
@@ -421,18 +428,17 @@ function cobrar() {
       $('#c-pagos').addEventListener('focusin', (e) => e.target.tagName === 'INPUT' && e.target.select());
       $('#c-otro').onclick = () => { nuevo(ms.find((m) => !C.pagos.some((p) => p.metodo === m.id))?.id || ms[0].id); filas(); };
       f.elements.desc.oninput = () => { C.desc = f.elements.desc.value.trim() ? L.leerDinero(f.elements.desc.value) ?? 0 : 0; if (C.pagos.length === 1) { completar(C.pagos[0]); filas(); } else resumen(); };
+      usaCliente(f, 'cliente');
       if (f.elements.credito) f.elements.credito.onchange = () => { if (f.elements.credito.checked && C.pagos.length === 1 && falta() === 0) { C.pagos[0].monto = 0; filas(); } else resumen(); };
       filas();
     },
     alEnviar: async (d) => {
       if (d.desc.trim() && L.leerDinero(d.desc) === null) error('Revisa el descuento.');
-      const nombre = d.cliente.trim();
       const v = await guardar(async (t) => {
         const c = ctx(), n = await t.dame('negocios', S.negocio.id);
         if ((n.tasa?.valor || null) !== C.tasa) error('La tasa cambió mientras cobrabas. Cierra y vuelve a tocar Cobrar.');
         const ps = await Promise.all([...S.carro.keys()].map((id) => t.dame('productos', id)));
-        let cl = nombre && S.clientes.find((x) => plano(x.nombre) === plano(nombre));
-        if (nombre && !cl) t.pon('clientes', (cl = { id: uid(), negocio_id: n.id, nombre, telefono: '', creado: c.ahora, actualizado: c.ahora }));
+        const cl = await ponCliente(t, d.cliente, d.cedula, c);
         const r = L.crearVenta({ negocio_id: n.id, numero: n.sigVenta, tasa: n.tasa?.valor || null, lineas: [...S.carro].map(([producto_id, cant]) => ({ producto_id, cant, modo: S.modo })), descuento: C.desc, pagos: C.pagos.filter((p) => p.monto > 0), vuelto_por: d.vuelto, credito: !!d.credito, cliente_id: cl?.id || null }, ps.filter(Boolean), c);
         if (r.venta.total !== total()) error('Un precio cambió mientras cobrabas. Cierra y vuelve a tocar Cobrar.');
         t.pon('ventas', r.venta); t.ponLocal('productos', ...r.productos); t.pon('movimientos', ...r.movimientos); t.ponLocal('negocios', { ...n, sigVenta: n.sigVenta + 1 });
@@ -544,11 +550,105 @@ function importar() {
   });
 }
 
+/* ventas de meses o años pasados */
+const plantillaVentas = () => descargar('plantilla-ventas.csv', csv([['Fecha', 'N.º de venta', 'Cliente', 'Cédula', 'Producto', 'Cantidad', 'Precio unitario', 'Total', 'Método de pago', 'Estado'], ['15/03/2025', 1, 'María Rivas', 'V-12.345.678', 'Café molido 500 g', 2, '7,00', '14,00', 'Pago móvil', 'Pagada'], ['16/03/2025', 2, '', '', 'Taza de peltre', 1, '5,00', '5,00', 'Efectivo', 'Pagada']]), 'text/csv');
+function historial() {
+  let grupos = [], sueltas = 0, mezcla = false, datos = null, turno = 0; const lotes = H.agrupaLotes(S.ventas), propias = S.ventas.filter((v) => !v.importada), corte = propias.length ? inicioDia(new Date(Math.min(...propias.map((v) => v.fecha)))) : Infinity;
+  const letra = (j) => (j > 25 ? String.fromCharCode(64 + Math.floor(j / 26)) : '') + String.fromCharCode(65 + (j % 26));
+  dialogo({
+    titulo: 'Importar ventas anteriores',
+    cuerpo: h`<div id="i-pide"><p>Trae el historial de Treinta o de otra app: sube el reporte de ventas en Excel o CSV. Lo revisas antes de guardar y tu inventario no cambia.</p>
+      <label class="suelta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M5 19h14"/></svg><b>Elegir archivos</b><small>Excel o CSV, uno o varios</small><input type="file" name="archivos" multiple class="sr" accept=".xlsx,.xlsm,.csv,.tsv,.txt"></label>
+      <p class="gris">En Treinta, entra en Balance, elige las fechas y descarga el reporte. El archivo se lee en este dispositivo. <button type="button" class="txt" data-a="plantilla-ventas" style="padding:0">Descargar una plantilla</button></p>
+      ${lotes.length > 0 && h`<h3 style="margin-top:18px">Ya importadas</h3>${lotes.map((l) => h`<div class="lin"><span>${plural(l.n, 'venta', 'ventas')}, ${L.usd(l.total)}<small>${l.archivo} · ${fecha(l.fecha)}</small></span><button type="button" class="txt" data-a="deshacer-lote" data-id="${l.id}">Deshacer</button></div>`)}`}</div>
+      <div id="i-lee" class="lee" hidden role="status"><div class="saltos" aria-hidden="true"><i></i><i></i><i></i></div><p>Leyendo el archivo…</p></div><div id="i-res" class="hist" hidden><div id="h-op"></div><div id="h-ver" aria-live="polite"></div></div>`,
+    pie: h`<button type="button" class="b" id="i-otro" hidden>Elegir otro</button><button class="b p" id="i-ok" hidden>Guardar ventas</button>`,
+    alPintar: (f) => {
+      const ver = (que) => { $('#i-pide').hidden = que !== 'pide'; $('#i-lee').hidden = que !== 'lee'; $('#i-res').hidden = que !== 'res'; $('#i-ok').hidden = $('#i-otro').hidden = que !== 'res'; };
+      const calcular = async () => {
+        const yo = ++turno, tb = f.elements.tasa.value.trim() ? L.leerTasa(f.elements.tasa.value) : null; $('.err', f).textContent = ''; datos = null; $('#i-ok').disabled = true;
+        const listos = grupos.filter((g) => H.completo(g.mapa)); $('#h-tasa').hidden = $('#h-bs').hidden = !grupos.some((g) => g.bs && !(g.mapa.tasa >= 0));
+        if (!listos.length) { $('#h-ver').innerHTML = h`<p>No reconozco las columnas de este archivo. Indica arriba al menos cuál es la <b>fecha</b> y cuál el <b>total</b>.</p>`; return; }
+        const conocidos = new Set(S.productos.map((p) => plano(p.nombre).replace(/\s+/g, ' ').trim())), porArchivo = new Map(), fuera = {}; let repetidos = 0;
+        for (const g of listos) for (const x of g.tablas) { const r = H.leerVentas(x.filas, { cab: x.cab, mapa: g.mapa, orden: g.orden }, { conocidos, porFila: f.elements.porfila?.value === 'si' }); for (const k in r.fuera) fuera[k] = (fuera[k] || 0) + r.fuera[k]; repetidos += r.repetidos; const k = `${+g.bs}${x.archivo}`, p = porArchivo.get(k) || { nombre: x.archivo, bs: g.bs, ventas: [] }; p.ventas = p.ventas.concat(r.ventas); porArchivo.set(k, p); }
+        $('#h-rep').hidden = !repetidos;
+        const r = await H.preparar([...porArchivo.values()], { negocio_id: S.negocio.id, quitadas: S.quitadas, tasa: tb, productos: S.productos, clientes: S.clientes, ahora: Date.now(), lote: uid() });
+        if (yo !== turno || !f.isConnected) return;
+        const ya = new Set(S.ventas.map((v) => v.id)), nuevas = r.ventas.filter((v) => !ya.has(v.id)), tarde = nuevas.filter((v) => v.fecha >= corte).length, omitir = tarde > 0 && (f.elements.corte?.checked ?? true), vs = nuevas.filter((v) => !omitir || v.fecha < corte).sort((a, b) => b.fecha - a.fecha);
+        datos = { ventas: vs, clientes: r.clientes }; const debe = vs.reduce((s, v) => s + L.saldo(v), 0), suma = (l) => l.reduce((s, v) => s + v.total, 0), anios = new Map(), rep = r.ventas.length - nuevas.length;
+        for (const v of vs) { const d = new Date(v.fecha), k = d.getFullYear() * 12 + d.getMonth(); anios.set(k, [...(anios.get(k) || []), v]); }
+        let filas = [...anios].sort((a, b) => b[0] - a[0]).map(([k, l]) => [mayus(conF(new Date(Math.floor(k / 12), k % 12, 1), { month: 'long', year: 'numeric' })), l]);
+        if (filas.length > 12) { const m = new Map(); for (const v of vs) { const k = new Date(v.fecha).getFullYear(); m.set(k, [...(m.get(k) || []), v]); } filas = [...m].sort((a, b) => b[0] - a[0]).map(([k, l]) => [`Año ${k}`, l]); }
+        const no = [[rep, 'ya estaba cargada', 'ya estaban cargadas'], [r.coinciden, 'venta idéntica en otro de los archivos', 'ventas idénticas en otro de los archivos'], [fuera.gastos, 'gasto o devolución', 'gastos o devoluciones'], [fuera.abonos, 'abono de una deuda', 'abonos de deudas'], [fuera.anuladas, 'venta anulada', 'ventas anuladas'], [fuera.fecha, 'fila sin una fecha clara', 'filas sin una fecha clara'], [fuera.futura, 'fila con fecha futura', 'filas con fecha futura'], [fuera.monto, 'fila sin monto', 'filas sin monto'], [r.sinTasa, 'venta en bolívares sin tasa', 'ventas en bolívares sin tasa'], [sueltas, 'hoja que no es de ventas', 'hojas que no son de ventas']].filter(([n]) => n > 0).map(([n, a, b]) => plural(n, a, b));
+        $('#h-ver').innerHTML = h`${vs.length ? h`<div class="pan hoy tot-h"><h3>${plural(vs.length, 'venta', 'ventas')}</h3><p class="gran">${L.usd(suma(vs))}</p><p class="gris">Del ${fecha(vs.at(-1).fecha)} al ${fecha(vs[0].fecha)}</p></div><p>Compara estos totales con los de tu otra app antes de guardar.</p>
+          <div>${filas.map(([n, l]) => h`<div class="lin"><span>${n}<small>${plural(l.length, 'venta', 'ventas')}</small></span><b>${L.usd(suma(l))}</b></div>`)}</div>` : h`<p><b>${r.sinTasa ? 'Escribe la tasa para convertir los montos a dólares.' : 'No hay ventas nuevas en este archivo.'}</b></p>`}
+          ${tarde > 0 && h`<label class="chk"><input type="checkbox" name="corte" ${omitir && 'checked'}><span>Omitir ${plural(tarde, 'venta', 'ventas')} desde el ${fecha(corte)}<small class="gris">Ese día empezaste a vender en Crecea. Así no se cuentan dos veces.</small></span></label>`}
+          ${debe > 0 && h`<p>Quedan <b>${L.usd(debe)}</b> por cobrar en ${plural(vs.filter((v) => L.saldo(v) > 0).length, 'venta', 'ventas')}.</p>`}
+          ${no.length > 0 && h`<p class="gris">No se cargan: ${no.join(', ')}.</p>`}
+          ${vs.length > 0 && h`<details><summary>Ver las primeras ventas</summary>${vs.slice(0, 8).map((v) => h`<div class="lin"><span>${v.lineas.map((l) => (l.varios ? l.nombre : `${l.cant} ${l.nombre}`)).join(', ').slice(0, 90)}<small>${[fecha(v.fecha), r.clientes.concat(S.clientes).find((c) => c.id === v.cliente_id)?.nombre, v.pagos[0] && L.nombrePago(v.pagos[0])].filter(Boolean).join(' · ')}</small></span><b>${L.usd(v.total)}</b></div>`)}</details>`}`;
+        $('#i-ok').textContent = vs.length ? `Guardar ${plural(vs.length, 'venta', 'ventas')}` : 'Guardar ventas'; $('#i-ok').disabled = !vs.length;
+      };
+      const opciones = () => {
+        mezcla = new Set(grupos.map((g) => g.bs)).size > 1; const dudosas = grupos.some((g) => g.dudoso && g.mapa.fecha >= 0), faltan = !grupos.some((g) => H.completo(g.mapa));
+        $('#h-op').innerHTML = h`<div class="campos">${(mezcla ? grupos : grupos.slice(0, 1)).map((g, i) => h`<label class="c">${mezcla ? `Montos de ${g.tablas[0].archivo}` : 'Los montos están en'}<select data-m="${i}"><option value="USD">Dólares</option><option value="VES" ${g.bs && 'selected'}>Bolívares</option></select></label>`)}
+          <label class="c" id="h-tasa" hidden>Tasa de ese período<input name="tasa" inputmode="decimal" autocomplete="off"></label>${dudosas && h`<label class="c">Las fechas van<select name="orden"><option value="dmy">Día / mes / año</option><option value="mdy">Mes / día / año</option></select></label>`}</div>
+          <p class="gris" id="h-bs" hidden>Se usa una sola tasa para todo el archivo. Si abarca varios meses, súbelos por separado, cada uno con la suya.</p>
+          <label class="c" id="h-rep" hidden>Hay ventas con varios productos y el mismo total en todos. Ese total es<select name="porfila"><option value="no">De la venta completa (se cuenta una vez)</option><option value="si">De cada producto (se suman)</option></select></label>
+          ${grupos.map((g, i) => h`<details ${faltan && 'open'}><summary>Columnas ${grupos.length > 1 ? `de ${g.tablas[0].archivo}` : 'del archivo'}</summary><div class="campos">${H.CAMPOS.map(([k, n]) => h`<label class="c">${n}<select data-g="${i}" data-k="${k}"><option value="-1">No está</option>${g.titulos.map((t, j) => h`<option value="${j}" ${g.mapa[k] === j && 'selected'}>${t}</option>`)}</select></label>`)}</div></details>`)}`;
+      };
+      const leer = async (archivos) => {
+        if (!archivos.length) return; $('.err', f).textContent = ''; ver('lee');
+        try {
+          const todas = new Map(); sueltas = 0;
+          for (const [n, a] of archivos.entries()) for (const { nombre, filas } of await tablasDeArchivo(a)) {
+            if (/gasto|egreso|inventario|proveedor/i.test(nombre)) { sueltas++; continue; }
+            const d = H.detectar(filas), cab = filas[d.cab] || [], ancho = filas.slice(d.cab, d.cab + 30).reduce((m, x) => Math.max(m, x.length), 0), bs = H.pareceBs(filas, d), firma = JSON.stringify([bs, cab.map((x) => plano(x))]);
+            if (!ancho || filas.length < d.cab + 2) continue;
+            const g = todas.get(firma) || { ok: d.ok, bs, mapa: { ...d.mapa }, tablas: [], titulos: [...Array(ancho)].map((_, j) => String(cab[j] ?? '').slice(0, 40) || `Columna ${letra(j)}`) };
+            g.tablas.push({ archivo: archivos.length > 1 && archivos.some((x, m) => m !== n && x.name === a.name) ? `${a.name} (${n + 1})` : a.name, filas, cab: d.cab }); todas.set(firma, g);
+          }
+          const tam = (g) => g.tablas.reduce((s, x) => s + x.filas.length, 0), si = [...todas.values()].filter((g) => g.ok); if (!todas.size) error('No encontré ventas en ese archivo.');
+          grupos = si.length ? si : [[...todas.values()].sort((a, b) => tam(b) - tam(a))[0]]; sueltas += [...todas.values()].filter((g) => !grupos.includes(g)).reduce((s, g) => s + g.tablas.length, 0);
+          grupos.forEach(fechasDe);
+          if (!f.isConnected) return; opciones(); await calcular(); ver('res');
+        } catch (x) { if (!f.isConnected) return; if (!(x instanceof L.ErrorVenta)) console.error(x); ver('pide'); $('.err', f).textContent = x instanceof L.ErrorVenta ? x.message : 'No se pudo leer el archivo.'; }
+        f.elements.archivos.value = '';
+      };
+      const fechasDe = (g) => Object.assign(g, H.ordenDe(g.tablas.flatMap((x) => x.filas.slice(x.cab + 1).map((y) => y[g.mapa.fecha]))));
+      $('#i-res').onchange = async (e) => {
+        const { g, k, m } = e.target.dataset;
+        if (m) for (const x of mezcla ? [grupos[m]] : grupos) x.bs = e.target.value === 'VES';
+        if (k) { grupos[g].mapa[k] = +e.target.value; if (k === 'fecha') fechasDe(grupos[g]); }
+        if (e.target.name === 'orden') for (const x of grupos) if (x.dudoso) x.orden = e.target.value;
+        await calcular();
+      };
+      f.elements.archivos.onchange = () => leer([...f.elements.archivos.files]);
+      const z = $('.suelta', f); z.ondragover = (e) => { e.preventDefault(); z.classList.add('en'); }; z.ondragleave = () => z.classList.remove('en'); z.ondrop = (e) => { e.preventDefault(); z.classList.remove('en'); leer([...e.dataTransfer.files]); };
+      $('#i-otro').onclick = () => { turno++; datos = null; ver('pide'); };
+    },
+    alEnviar: async () => {
+      if (!datos?.ventas.length || $('#i-ok').hidden) return;
+      const { ventas: vs, clientes: cs } = datos, usados = new Set(vs.map((v) => v.cliente_id)); $('#i-ok').disabled = true;
+      try {
+        await guardar(async (t) => {
+          for (const c of cs) if (usados.has(c.id)) { const a = await t.dame('clientes', c.id); t.pon('clientes', a ? { ...a, cedula: a.cedula || c.cedula || '', telefono: a.telefono || c.telefono || '', actualizado: Date.now() } : c); }
+          for (const v of vs) { const a = await t.dame('ventas', v.id); if (!a) t.pon('ventas', v); }
+        });
+      } catch (x) { $('#i-ok').disabled = false; throw x; }
+      const a = new Date(vs.at(-1).fecha).getFullYear(), b = new Date(vs[0].fecha).getFullYear(); S.tab = 'resumen'; S.barra = null; S.est = a === b ? 'anio' : 'todo'; S.ref = a === b ? vs[0].fecha : Date.now();
+      cerrar(); pintar(); animaGraf(); avisar(`${plural(vs.length, 'venta guardada', 'ventas guardadas')}`);
+    },
+  });
+}
+const deshacerLote = (id) => { const vs = S.ventas.filter((v) => v.importada?.lote === id); confirmar('¿Deshacer esta importación?', `Se quitan ${plural(vs.length, 'venta importada', 'ventas importadas')} de ${vs[0]?.importada.archivo}, con los abonos y las notas que les hayas añadido. Tu inventario y el resto de tus ventas no cambian.`, 'Quitar ventas', async () => {
+  await guardar(async (t) => { const ahora = Date.now(); for (const v of vs) t.pon('ventas', { ...(await t.dame('ventas', v.id)), baja: ahora, actualizado: ahora }); }); avisar('Importación deshecha');
+}); };
+
 /* ventas y clientes */
 function ventas() {
-  return h`<div class="cab"><h1>Ventas</h1><div class="fila"><button class="b" data-a="exportar">Descargar para Excel</button></div></div><div class="barra"><div class="seg" role="group" aria-label="Ver">${[['resumen', 'Resumen'], ['ventas', 'Ventas'], ['cobrar', 'Por cobrar'], ['clientes', 'Clientes']].map(([k, n]) => h`<button data-a="tab" data-id="${k}" aria-pressed="${S.tab === k}">${n}</button>`)}</div>
-  ${S.tab === 'ventas' && h`<select data-periodo aria-label="Período" style="width:auto">${[['1', 'Hoy'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30 días'], ['0', 'Todas']].map(([k, n]) => h`<option value="${k}" ${S.periodo === k && 'selected'}>${n}</option>`)}</select>`}</div>
-  ${S.tab === 'resumen' ? pantallaResumen() : h`<section class="pan">${{ ventas: listaVentas, cobrar: listaCobrar, clientes: listaClientes }[S.tab]()}</section>`}`;
+  return h`<div class="cab"><h1>Ventas</h1><div class="fila"><button class="b" data-a="historial">Importar ventas</button><button class="b" data-a="exportar">Descargar para Excel</button></div></div><div class="barra"><div class="seg" role="group" aria-label="Ver">${[['resumen', 'Resumen'], ['ventas', 'Ventas'], ['cobrar', 'Por cobrar'], ['clientes', 'Clientes']].map(([k, n]) => h`<button data-a="tab" data-id="${k}" aria-pressed="${S.tab === k}">${n}</button>`)}</div>
+  ${S.tab === 'ventas' && h`<select data-periodo aria-label="Período" style="width:auto">${[['1', 'Hoy'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30 días'], ['0', 'Todas']].map(([k, n]) => h`<option value="${k}" ${S.periodo === k && 'selected'}>${n}</option>`)}</select>${buscador('Buscar por cliente, cédula o producto')}`}</div>
+  ${S.tab === 'resumen' ? pantallaResumen() : h`<section class="pan" id="lista">${{ ventas: listaVentas, cobrar: listaCobrar, clientes: listaClientes }[S.tab]()}</section>`}`;
 }
 const ESTS = [['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año'], ['todo', 'Todo']];
 const mayus = (t) => t[0].toUpperCase() + t.slice(1), conF = (t, o) => new Date(t).toLocaleDateString('es-VE', o).replace('.', '');
@@ -568,25 +668,33 @@ function pantallaResumen() {
 }
 const etVenta = (v) => (L.porDevolver(v) > 0 ? h`<span class="et ojo">Por devolver ${L.usd(L.porDevolver(v))}</span>` : v.estado === 'anulada' ? h`<span class="et malo">Anulada</span>` : L.saldo(v) > 0 ? h`<span class="et ojo">Debe ${L.usd(L.saldo(v))}</span>` : h`<span class="et ok">Pagada</span>`);
 const ventasPeriodo = () => (S.periodo === '0' ? S.ventas : S.ventas.filter((v) => v.fecha >= inicioDia(undefined, 1 - S.periodo)));
+const nVenta = (v) => (v.importada ? `Importada${v.importada.ref ? ` · n.º ${v.importada.ref}` : ''}` : `N.º ${v.numero}`);
+const linea = (l) => (l.varios ? l.nombre : `${l.cant} ${l.nombre}`);
+// Se busca en todas las ventas, no solo en el período: un cliente puede volver meses después por su nota.
+function ventasBuscadas() {
+  const q = plano(S.busca).split(/\s+/).filter(Boolean); if (!q.length) return ventasPeriodo();
+  const cs = new Map(S.clientes.map((c) => [c.id, `${c.nombre} ${c.cedula || ''} ${(c.cedula || '').replace(/[.-]/g, '')} ${c.telefono}`]));
+  return S.ventas.filter((v) => { const n = v.nota, t = plano(`${nVenta(v)} ${cs.get(v.cliente_id) || ''} ${n ? `${n.cliente} ${n.cedula || ''} ${(n.cedula || '').replace(/[.-]/g, '')} ${String(n.numero).padStart(5, '0')}` : ''} ${v.lineas.map((l) => l.nombre).join(' ')} ${fecha(v.fecha)}`); return q.every((x) => t.includes(x)); });
+}
 function listaVentas() {
-  const vs = ventasPeriodo();
-  if (!vs.length) return h`<p class="nada">No hay ventas en este período.</p>`;
-  return h`<table><thead><tr><th>Venta</th><th class="solo-g">Cliente</th><th>Estado</th><th class="n">Total</th></tr></thead><tbody>${vs.slice(0, S.tope).map((v) => h`<tr data-a="ver-venta" data-id="${v.id}"><td><button class="nom">${v.lineas.map((l) => `${l.cant} ${l.nombre}`).join(', ').slice(0, 70)}</button><small>N.º ${v.numero} · ${fecha(v.fecha)}, ${hora(v.fecha)}</small></td><td class="solo-g">${cliente(v.cliente_id)?.nombre || '—'}</td><td>${etVenta(v)}</td><td class="n"><b>${L.usd(v.total)}</b></td></tr>`)}</tbody></table>${vs.length > S.tope && h`<button class="txt" data-a="mas-ventas">Ver más ventas</button>`}`;
+  const vs = ventasBuscadas();
+  if (!vs.length) return h`<p class="nada">${S.busca.trim() ? `No hay ventas con «${S.busca}».` : 'No hay ventas en este período.'}</p>`;
+  return h`<table><thead><tr><th>Venta</th><th class="solo-g">Cliente</th><th>Estado</th><th class="n">Total</th></tr></thead><tbody>${vs.slice(0, S.tope).map((v) => h`<tr data-a="ver-venta" data-id="${v.id}"><td><button class="nom">${v.lineas.map(linea).join(', ').slice(0, 70)}</button><small>${nVenta(v)} · ${fecha(v.fecha)}, ${hora(v.fecha)}</small></td><td class="solo-g">${cliente(v.cliente_id)?.nombre || '—'}</td><td>${etVenta(v)}</td><td class="n"><b>${L.usd(v.total)}</b></td></tr>`)}</tbody></table>${vs.length > S.tope && h`<button class="txt" data-a="mas-ventas">Ver más ventas</button>`}`;
 }
 function listaCobrar() {
   const ds = porCobrar();
   return ds.length ? h`${ds.map((d) => h`<div class="lin"><button class="txt" data-a="ver-cliente" data-id="${d.id}">${d.nombre}</button><b>${L.usd(d.debe)}</b></div>`)}<div class="suma tot"><span>Total</span><span>${L.usd(ds.reduce((s, d) => s + d.debe, 0))}</span></div>` : h`<p class="nada">Nadie te debe.${!S.negocio.credito && ' Para vender a crédito, actívalo en Ajustes.'}</p>`;
 }
-const listaClientes = () => (S.clientes.length ? S.clientes.map((c) => { const vs = S.ventas.filter((v) => v.cliente_id === c.id && v.estado === 'vigente'); return h`<div class="lin"><button class="txt" data-a="ver-cliente" data-id="${c.id}">${c.nombre}</button><span>${L.usd(vs.reduce((s, v) => s + v.total, 0))}<small>${plural(vs.length, 'compra', 'compras')}</small></span></div>`; }) : h`<p class="nada">Se guardan solos cuando escribes un nombre al cobrar.</p>`);
+const listaClientes = () => { const m = porCliente((x = { n: 0, total: 0 }, v) => (v.estado === 'vigente' ? { n: x.n + 1, total: x.total + v.total } : x)); return S.clientes.length ? S.clientes.map((c) => { const x = m.get(c.id) || { n: 0, total: 0 }; return h`<div class="lin"><button class="txt" data-a="ver-cliente" data-id="${c.id}">${c.nombre}</button><span>${L.usd(x.total)}<small>${plural(x.n, 'compra', 'compras')}</small></span></div>`; }) : h`<p class="nada">Se guardan solos cuando escribes un nombre al cobrar.</p>`; };
 
 function verVenta(id, recien) {
   const v = S.ventas.find((x) => x.id === id); if (!v) return;
   const debe = L.saldo(v), c = cliente(v.cliente_id);
   dialogo({
-    titulo: recien ? 'Venta registrada' : `Venta n.º ${v.numero}`,
-    cuerpo: h`${recien && h`<svg class="hecho" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M19 33.5 28.5 43 46 23"/></svg>`}<div class="fila"><span class="gris">${fecha(v.fecha)}, ${hora(v.fecha)}${c && ` · ${c.nombre}`}</span>${etVenta(v)}</div><div class="res">${v.lineas.map((l) => h`<div class="suma"><span>${l.cant} × ${l.nombre}</span><span>${L.usd(l.cant * l.precio)}</span></div>`)}${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${v.tasa && h`<p class="gris n">${L.bs(L.usdABs(v.total, v.tasa))} a ${L.verTasa(v.tasa)}</p>`}</div>
-      ${v.pagos.length > 0 && h`<div>${v.pagos.map((p) => h`<div class="lin"><span>${{ cobro: '', abono: 'Abono · ', vuelto: 'Vuelto · ', devolucion: 'Devuelto · ' }[p.tipo]}${L.metodo(p.metodo)?.nombre}<small>${fecha(p.fecha)}</small></span><span>${L.importe(p.monto, p.moneda)}${p.moneda === 'VES' && h`<small>${L.usd(p.usd)}</small>`}</span></div>`)}</div>`}
-      ${verCostos() && v.estado === 'vigente' && !recien && h`<p class="gris">Ganancia: ${L.usd(L.resumen([v], v.fecha, v.fecha + 1).ganancia)}${v.lineas.some((l) => l.costo === null) && ' (hay productos sin costo)'}</p>`}`,
+    titulo: recien ? 'Venta registrada' : v.importada ? 'Venta importada' : `Venta n.º ${v.numero}`,
+    cuerpo: h`${recien && h`<svg class="hecho" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M19 33.5 28.5 43 46 23"/></svg>`}<div class="fila"><span class="gris">${fecha(v.fecha)}, ${hora(v.fecha)}${c && ` · ${c.nombre}`}${c?.cedula && ` · ${L.verCedula(c.cedula)}`}${v.importada?.ref && ` · n.º ${v.importada.ref}`}</span>${etVenta(v)}</div><div class="res">${v.lineas.map((l) => h`<div class="suma"><span>${l.varios ? l.nombre : `${l.cant} × ${l.nombre}`}</span><span>${L.usd(l.cant * l.precio)}</span></div>`)}${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${v.tasa && h`<p class="gris n">${L.bs(L.usdABs(v.total, v.tasa))} a ${L.verTasa(v.tasa)}</p>`}</div>
+      ${v.pagos.length > 0 && h`<div>${v.pagos.map((p) => h`<div class="lin"><span>${{ cobro: '', abono: 'Abono · ', vuelto: 'Vuelto · ', devolucion: 'Devuelto · ' }[p.tipo]}${L.nombrePago(p)}<small>${fecha(p.fecha)}</small></span><span>${L.importe(p.monto, p.moneda)}${p.moneda === 'VES' && h`<small>${L.usd(p.usd)}</small>`}</span></div>`)}</div>`}
+      ${verCostos() && v.estado === 'vigente' && !recien && !(v.importada && v.lineas.some((l) => l.costo === null)) && h`<p class="gris">Ganancia: ${L.usd(L.resumen([v], v.fecha, v.fecha + 1).ganancia)}${v.lineas.some((l) => l.costo === null) && ' (hay productos sin costo)'}</p>`}`,
     pie: v.estado === 'anulada' ? L.porDevolver(v) > 0 && h`<button type="button" class="b p" data-a="devolver" data-id="${v.id}">Ya devolví ${L.usd(L.porDevolver(v))}</button>` : h`${!recien && h`<button type="button" class="b rojo" data-a="anular" data-id="${v.id}">Anular</button>`}${debe > 0 && h`<button type="button" class="b" data-a="abonar" data-id="${v.id}">Registrar abono</button>`}<button type="button" class="b" data-a="nota" data-id="${v.id}">Nota de entrega</button>${recien && h`<button type="button" class="b p" data-a="cerrar">Listo</button>`}`,
   });
 }
@@ -597,32 +705,67 @@ function abonar(id) {
     alEnviar: async (d) => { await guardar(async (t) => t.pon('ventas', L.abonar(await t.dame('ventas', id), { metodo: d.metodo, monto: L.leerDinero(d.monto), tasa: tasa() }, ctx()))); verVenta(id); avisar('Abono guardado'); },
   });
 }
-const anular = (id) => confirmar('¿Anular esta venta?', 'Los productos vuelven al inventario y el dinero cobrado se registra como devuelto. La venta queda en tu historial como anulada.', 'Anular venta', async () => {
-  await guardar(async (t) => { const v = await t.dame('ventas', id), ps = (await Promise.all([...new Set(v.lineas.map((l) => l.producto_id))].map((x) => t.dame('productos', x)))).filter(Boolean), r = L.anularVenta(v, ps, ctx()); t.pon('ventas', r.venta); t.ponLocal('productos', ...r.productos); t.pon('movimientos', ...r.movimientos); });
+const anular = (id) => confirmar('¿Anular esta venta?', S.ventas.find((v) => v.id === id)?.importada ? 'Deja de contar en tus estadísticas y el dinero cobrado se registra como devuelto. Tu inventario no cambia, porque la venta viene de otra app.' : 'Los productos vuelven al inventario y el dinero cobrado se registra como devuelto. La venta queda en tu historial como anulada.', 'Anular venta', async () => {
+  await guardar(async (t) => { const v = await t.dame('ventas', id), ps = (await Promise.all([...new Set(v.lineas.map((l) => l.producto_id).filter(Boolean))].map((x) => t.dame('productos', x)))).filter(Boolean), r = L.anularVenta(v, ps, ctx()); t.pon('ventas', r.venta); t.ponLocal('productos', ...r.productos); t.pon('movimientos', ...r.movimientos); });
   verVenta(id); avisar('Venta anulada');
 });
 function verCliente(id) {
   const c = cliente(id), vs = S.ventas.filter((v) => v.cliente_id === id), debe = vs.reduce((s, v) => s + L.saldo(v), 0), tel = L.telefonoWa(c.telefono);
   dialogo({
-    titulo: c.nombre, cuerpo: h`${debe > 0 && h`<p>Debe <b>${L.usd(debe)}</b>.</p>`}<div class="campos">${campo('nombre', 'Nombre', c.nombre)}${campo('telefono', 'WhatsApp', c.telefono, { tipo: 'tel' })}</div><div>${vs.slice(0, 20).map((v) => h`<div class="lin"><button type="button" class="txt" data-a="ver-venta" data-id="${v.id}">N.º ${v.numero} · ${fecha(v.fecha)}</button><span>${L.usd(v.total)} ${etVenta(v)}</span></div>`)}</div>`,
+    titulo: c.nombre, cuerpo: h`${debe > 0 && h`<p>Debe <b>${L.usd(debe)}</b>.</p>`}<div class="campos">${campo('nombre', 'Nombre', c.nombre)}${campo('cedula', 'Cédula', c.cedula || '', { extra: h`maxlength="30"` })}${campo('telefono', 'WhatsApp', c.telefono, { tipo: 'tel' })}</div><div>${vs.slice(0, 20).map((v) => h`<div class="lin"><button type="button" class="txt" data-a="ver-venta" data-id="${v.id}">${nVenta(v)} · ${fecha(v.fecha)}</button><span>${L.usd(v.total)} ${etVenta(v)}</span></div>`)}</div>`,
     pie: h`${tel && h`<a class="b" target="_blank" rel="noopener" href="https://wa.me/${tel}">Abrir WhatsApp</a>`}<button class="b p">Guardar</button>`,
-    alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); await guardar(async (t) => t.pon('clientes', { ...(await t.dame('clientes', id)), nombre: d.nombre.trim(), telefono: d.telefono.trim(), actualizado: Date.now() })); cerrar(); avisar('Cliente guardado'); },
+    alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); await guardar(async (t) => t.pon('clientes', { ...(await t.dame('clientes', id)), nombre: d.nombre.trim(), cedula: L.leerCedula(d.cedula), telefono: d.telefono.trim(), actualizado: Date.now() })); cerrar(); avisar('Cliente guardado'); },
   });
 }
 
-/* nota de entrega: los datos quedan fijos al emitirla */
+// Al elegir un cliente conocido se completa su cédula, y al revés. Lo escrito a mano no se toca.
+const mismaPersona = (a, b) => { const x = plano(a).split(/\s+/).filter(Boolean); return plano(b).split(/\s+/).some((p) => p && x.includes(p)); };
+function usaCliente(f, campoNombre) {
+  const n = f.elements[campoNombre], c = f.elements.cedula, antes = n.value; let puso = c.value;
+  n.addEventListener('input', () => { const x = S.clientes.find((y) => plano(y.nombre) === plano(n.value).trim()); if (x && (!c.value || c.value === puso)) c.value = puso = x.cedula || ''; });
+  // Si se cambia por otra persona, la cédula anterior no es suya. Corregir una letra del nombre no la borra.
+  n.addEventListener('change', () => { if (c.value && c.value === puso && !S.clientes.some((y) => plano(y.nombre) === plano(n.value).trim()) && !mismaPersona(antes, n.value)) c.value = puso = ''; });
+  c.addEventListener('change', () => { c.value = L.leerCedula(c.value); const x = c.value && S.clientes.find((y) => y.cedula && L.mismaCedula(y.cedula, c.value)); if (x && !n.value.trim()) n.value = x.nombre; });
+}
+// Busca o crea el cliente dentro de la transacción. Sin nombre ni cédula, la venta queda sin cliente.
+async function ponCliente(t, nombre, cedula, c) {
+  nombre = nombre.trim(); cedula = L.leerCedula(cedula); if (!nombre && !cedula) return null;
+  const cs = await t.todos('clientes', S.negocio.id), x = L.ubicaCliente(cs, { nombre, cedula });
+  if (x) { if (cedula && !x.cedula) t.pon('clientes', { ...x, cedula, actualizado: c.ahora }); return x; }
+  if (!nombre) error('Escribe también el nombre y el apellido.');
+  const y = { id: uid(), negocio_id: S.negocio.id, nombre, cedula, telefono: '', creado: c.ahora, actualizado: c.ahora }; t.pon('clientes', y); return y;
+}
+
+/* nota de entrega: los datos quedan fijos al emitirla; solo el cliente se puede añadir o corregir después */
+function clienteNota(id) {
+  const { nota: o } = S.ventas.find((x) => x.id === id);
+  dialogo({
+    titulo: 'Datos del cliente', cuerpo: h`<p>Salen en la nota de entrega. Son opcionales.</p><div class="campos"><label class="c t">Nombre y apellido<input name="nombre" list="clientes" autocomplete="off" maxlength="120" value="${o.cliente}"><datalist id="clientes">${S.clientes.map((c) => h`<option value="${c.nombre}">`)}</datalist></label>${campo('cedula', 'Cédula', o.cedula || '', { clase: 't', extra: h`maxlength="30" placeholder="V-12.345.678"` })}</div>`,
+    pie: h`<button type="button" class="b" data-a="nota" data-id="${id}">Volver</button><button class="b p">Guardar</button>`, alPintar: (f) => usaCliente(f, 'nombre'),
+    alEnviar: async (d) => {
+      await guardar(async (t) => {
+        const c = ctx(), x = await t.dame('ventas', id), nombre = d.nombre.trim(), cedula = L.leerCedula(d.cedula); let cl = x.cliente_id && await t.dame('clientes', x.cliente_id);
+        // La venta conserva su cliente: una deuda no puede pasar a otra persona por cambiar el nombre de la nota.
+        if (!cl) cl = await ponCliente(t, nombre, cedula, c);
+        else if (cedula && cedula !== cl.cedula && (!nombre || plano(nombre) === plano(cl.nombre)) && !(await t.todos('clientes', S.negocio.id)).some((y) => y.id !== cl.id && y.cedula && L.mismaCedula(y.cedula, cedula))) t.pon('clientes', { ...cl, cedula, actualizado: c.ahora });
+        t.pon('ventas', { ...x, cliente_id: cl?.id || null, nota: { ...x.nota, cliente: nombre || (cedula && cl?.nombre) || '', cedula, editada: c.ahora }, actualizado: c.ahora });
+      });
+      nota(id); avisar('Nota actualizada');
+    },
+  });
+}
 async function nota(id) {
   let v = S.ventas.find((x) => x.id === id);
   if (!v.nota) v = await guardar(async (t) => {
     const n = await t.dame('negocios', S.negocio.id), x = await t.dame('ventas', id); if (x.nota) return x;
-    const c = cliente(x.cliente_id), y = { ...x, nota: { numero: n.sigNota, fecha: Date.now(), negocio: { nombre: n.nombre, telefono: n.telefono, web: n.web, fiscal: n.fiscal }, cliente: c?.nombre || '' }, actualizado: Date.now() };
+    const c = cliente(x.cliente_id), y = { ...x, nota: { numero: n.sigNota, fecha: Date.now(), negocio: { nombre: n.nombre, telefono: n.telefono, web: n.web, fiscal: n.fiscal }, cliente: c?.nombre || '', cedula: c?.cedula || '' }, actualizado: Date.now() };
     t.pon('ventas', y); t.ponLocal('negocios', { ...n, sigNota: n.sigNota + 1 }); return y;
   });
-  const { nota: o } = v, num = String(o.numero).padStart(5, '0'), f = o.negocio.fiscal, debe = L.saldo(v), tel = L.telefonoWa(cliente(v.cliente_id)?.telefono), enl = L.enlaceNegocio(o.negocio);
-  const texto = [`*${o.negocio.nombre}*`, `Nota de entrega n.º ${num} · ${fecha(v.fecha)}`, '', ...v.lineas.map((l) => `${l.cant} × ${l.nombre}: ${L.usd(l.cant * l.precio)}`), v.descuento ? `Descuento: ${L.usd(-v.descuento)}` : null, `*Total: ${L.usd(v.total)}*`, debe > 0 ? `Pendiente: ${L.usd(debe)}` : null, '', '¡Gracias por tu compra!', enl || null, '_Documento no fiscal_'].filter((x) => x !== null).join('\n');
+  const { nota: o } = v, num = String(o.numero).padStart(5, '0'), f = o.negocio.fiscal, debe = L.saldo(v), cl = cliente(v.cliente_id), tel = !o.cliente || mismaPersona(cl?.nombre, o.cliente) ? L.telefonoWa(cl?.telefono) : '', enl = L.enlaceNegocio(o.negocio);
+  const texto = [`*${o.negocio.nombre}*`, `Nota de entrega n.º ${num} · ${fecha(v.fecha)}`, o.cliente ? `Cliente: ${o.cliente}` : null, o.cedula ? L.verCedula(o.cedula) : null, '', ...v.lineas.map((l) => `${l.varios ? l.nombre : `${l.cant} × ${l.nombre}`}: ${L.usd(l.cant * l.precio)}`), v.descuento ? `Descuento: ${L.usd(-v.descuento)}` : null, `*Total: ${L.usd(v.total)}*`, debe > 0 ? `Pendiente: ${L.usd(debe)}` : null, '', '¡Gracias por tu compra!', enl || null, '_Documento no fiscal_'].filter((x) => x !== null).join('\n');
   dialogo({
     titulo: 'Nota de entrega',
-    cuerpo: h`<div class="papel"><div class="suma"><div>${logo()}<h3>${f?.razon || o.negocio.nombre}</h3>${f?.rif && h`<p>RIF ${f.rif}</p>`}${f?.direccion && h`<p>${f.direccion}</p>`}<p class="gris">${o.negocio.telefono}</p></div><div class="n"><b>N.º ${num}</b><p class="gris">${fecha(v.fecha)}</p></div></div>${o.cliente && h`<p>Cliente: ${o.cliente}</p>`}<table><thead><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Total</th></tr></thead><tbody>${v.lineas.map((l) => h`<tr><td>${l.nombre}</td><td class="n">${l.cant}</td><td class="n">${L.usd(l.precio)}</td><td class="n">${L.usd(l.cant * l.precio)}</td></tr>`)}</tbody></table><div>${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${debe > 0 && h`<div class="suma"><span>Pendiente</span><b>${L.usd(debe)}</b></div>`}</div><p class="gris">Documento no fiscal. No sustituye a la factura.</p></div>`,
+    cuerpo: h`<div class="papel"><div class="suma"><div>${logo()}<h3>${f?.razon || o.negocio.nombre}</h3>${f?.rif && h`<p>RIF ${f.rif}</p>`}${f?.direccion && h`<p>${f.direccion}</p>`}<p class="gris">${o.negocio.telefono}</p></div><div class="n"><b>N.º ${num}</b><p class="gris">${fecha(v.fecha)}</p></div></div>${(o.cliente || o.cedula) && h`<div>${o.cliente && h`<p>Cliente: ${o.cliente}</p>`}${o.cedula && h`<p>${L.verCedula(o.cedula)}</p>`}</div>`}<table><thead><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Total</th></tr></thead><tbody>${v.lineas.map((l) => h`<tr><td>${l.nombre}</td><td class="n">${l.cant}</td><td class="n">${L.usd(l.precio)}</td><td class="n">${L.usd(l.cant * l.precio)}</td></tr>`)}</tbody></table><div>${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${debe > 0 && h`<div class="suma"><span>Pendiente</span><b>${L.usd(debe)}</b></div>`}</div><p class="gris">Documento no fiscal. No sustituye a la factura.</p></div><button type="button" class="txt no-imp" data-a="cliente-nota" data-id="${id}">${o.cliente || o.cedula ? 'Cambiar datos del cliente' : 'Añadir nombre y cédula del cliente'}</button>`,
     pie: h`<button type="button" class="b" data-a="imprimir">Imprimir o PDF</button><a class="b p" target="_blank" rel="noopener" href="https://wa.me/${tel}?text=${encodeURIComponent(texto)}">Enviar por WhatsApp</a>`,
   });
 }
@@ -734,7 +877,7 @@ const restaurar = () => dialogo({
 // Un texto que empiece por = + - @ Excel lo ejecutaría como fórmula.
 const celda = (x) => { const s = String(x ?? ''); return `"${(/^[=+\-@\t]/.test(s) && typeof x === 'string' ? `'${s}` : s).replace(/"/g, '""')}"`; };
 const csv = (filas) => '\ufeff' + filas.map((f) => f.map(celda).join(';')).join('\r\n');
-const exportar = () => descargar('ventas-crecea.csv', csv([['Número', 'Fecha', 'Cliente', 'Productos', 'Total $', 'Pagado $', 'Debe $', 'Tasa', 'Estado', ...(verCostos() ? ['Ganancia $'] : [])], ...S.ventas.map((v) => [v.numero, `${fecha(v.fecha)} ${hora(v.fecha)}`, cliente(v.cliente_id)?.nombre || '', v.lineas.map((l) => `${l.cant} x ${l.nombre}`).join(', '), ...[v.total, L.pagado(v), L.saldo(v)].map((c) => ({ toString: () => L.paraCampo(c) })), v.tasa ? L.verTasa(v.tasa) : '', v.estado, ...(verCostos() ? [{ toString: () => L.paraCampo(L.resumen([v], 0, Infinity).ganancia) }] : [])])]), 'text/csv');
+const exportar = () => descargar('ventas-crecea.csv', csv([['Número', 'Fecha', 'Cliente', 'Cédula', 'Productos', 'Total $', 'Pagado $', 'Debe $', 'Tasa', 'Estado', ...(verCostos() ? ['Ganancia $'] : [])], ...S.ventas.map((v) => [v.importada ? v.importada.ref : v.numero, `${fecha(v.fecha)} ${hora(v.fecha)}`, cliente(v.cliente_id)?.nombre || '', cliente(v.cliente_id)?.cedula || '', v.lineas.map((l) => (l.varios ? l.nombre : `${l.cant} x ${l.nombre}`)).join(', '), ...[v.total, L.pagado(v), L.saldo(v)].map((c) => ({ toString: () => L.paraCampo(c) })), v.tasa ? L.verTasa(v.tasa) : '', v.estado, ...(verCostos() ? [v.importada && v.lineas.some((l) => l.costo === null) ? '' : { toString: () => L.paraCampo(L.resumen([v], 0, Infinity).ganancia) }] : [])])]), 'text/csv');
 
 /* tienda de ejemplo */
 async function demo() {
@@ -759,7 +902,7 @@ async function salirDemo() {
 /* ---------- acciones ---------- */
 let instalar = null;
 const A = {
-  cerrar, tasa: () => dialogoTasa(), cobrar, importar, exportar, demo, 'salir-demo': salirDemo, nota, abonar, anular, 'ver-venta': (id) => verVenta(id), 'ver-cliente': verCliente,
+  cerrar, tasa: () => dialogoTasa(), cobrar, importar, exportar, demo, 'salir-demo': salirDemo, nota, 'cliente-nota': clienteNota, historial, 'deshacer-lote': deshacerLote, 'plantilla-ventas': plantillaVentas, abonar, anular, 'ver-venta': (id) => verVenta(id), 'ver-cliente': verCliente,
   producto: dialogoProducto, imprimir: () => print(), 'editar-negocio': editarNegocio, 'poner-clave': ponerClave, bloquear,
   desbloquear: () => pedirClave('Ver costos', 'Ver costos', abrirCostos), 'quitar-clave': () => pedirClave('Quitar clave', 'Quitar clave', async () => { S.abierto = false; await guardarNegocio({ clave: null }); avisar('Clave quitada'); }),
   respaldar: () => conPermiso(respaldar), restaurar: () => (S.negocio ? conPermiso(restaurar) : restaurar()),
@@ -774,7 +917,7 @@ const A = {
   modo: (m) => { S.modo = m; pintar(); }, vaciar: () => { S.carro.clear(); pintarVenta(); },
   mas: (id) => { const p = S.productos.find((x) => x.id === id), n = S.carro.get(id) || 0; if (n < p.stock) S.carro.set(id, n + 1); pintarVenta(id); if (!n && S.carro.size === 1) $('.flota')?.classList.add('llega'); const b = $(`.paso [data-a=mas][data-id="${id}"]`); b?.focus({ preventScroll: true }); b?.previousElementSibling?.classList.add('salta'); },
   menos: (id) => { const n = S.carro.get(id) - 1; n > 0 ? S.carro.set(id, n) : S.carro.delete(id); pintarVenta(id); ($(`[data-a=menos][data-id="${id}"]`) || $(`.paso [data-a=mas][data-id="${id}"]`))?.focus({ preventScroll: true }); },
-  tab: (t) => { S.tab = t; pintar(true); }, 'mas-ventas': () => { S.tope += 60; pintar(); }, 'ver-pocos': () => { S.filtro = 'pocos'; S.busca = ''; location.hash = 'inventario'; },
+  tab: (t) => { S.tab = t; S.busca = ''; S.tope = 60; pintar(true); }, 'mas-ventas': () => { S.tope += 60; pintar(); }, 'ver-pocos': () => { S.filtro = 'pocos'; S.busca = ''; location.hash = 'inventario'; },
   cambiar: async (id) => { cambiarA(id); location.hash = 'inicio'; await refrescar(); },
   'otro-negocio': () => dialogo({ titulo: 'Añadir otro negocio', cuerpo: campo('nombre', 'Nombre del negocio'), pie: h`<button class="b p" style="flex:1">Crear negocio</button>`, alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); if (S.negocios.some((n) => plano(n.nombre).trim() === plano(d.nombre).trim())) error('Ya tienes un negocio con ese nombre.'); await crearNegocio({ nombre: d.nombre.trim() }); cerrar(); } }),
   'borrar-producto': (id) => confirmar('¿Eliminar este producto?', 'Deja de aparecer en tu inventario. Las ventas que ya hiciste con él se conservan.', 'Eliminar', async () => { await guardar(async (t) => t.pon('productos', { ...(await t.dame('productos', id)), baja: Date.now(), actualizado: Date.now() })); S.carro.delete(id); pintar(); avisar('Producto eliminado'); }),
@@ -782,7 +925,7 @@ const A = {
   instalar: async () => { instalar?.prompt(); await instalar?.userChoice; instalar = null; pintar(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; Promise.resolve(A[b.dataset.a](b.dataset.id)).catch((x) => { console.error(x); avisar('Algo falló. No se guardó el cambio.'); }); });
-document.addEventListener('input', (e) => { if (e.target.matches('[data-busca]')) { S.busca = e.target.value; $('#lista').innerHTML = vista() === 'vender' ? listaVender() : listaInv(); } });
+document.addEventListener('input', (e) => { if (e.target.matches('[data-busca]')) { S.busca = e.target.value; $('#lista').innerHTML = listaDe(); } });
 document.addEventListener('change', async (e) => {
   const d = e.target.dataset;
   if ('filtro' in d) { S.filtro = e.target.value; $('#lista').innerHTML = listaInv(); }

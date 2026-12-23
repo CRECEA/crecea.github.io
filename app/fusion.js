@@ -15,13 +15,15 @@ export function fusionar(a, x, y) {
   if (a === 'movimientos') return firma(a, x) <= firma(a, y) ? x : y;
   const m = { ...reciente(a, x, y) };
   // Lo eliminado sigue eliminado aunque otro dispositivo lo editara sin saberlo.
-  if ((a === 'productos' || a === 'negocios') && (x.baja || y.baja)) m.baja = Math.min(x.baja || Infinity, y.baja || Infinity);
+  if (['productos', 'negocios', 'ventas'].includes(a) && (x.baja || y.baja)) m.baja = Math.min(x.baja || Infinity, y.baja || Infinity);
   if (a === 'ventas') {
     // Ningún abono se pierde, una anulación siempre gana y la primera nota emitida es la que vale.
     const ps = new Map();
     for (const p of [...x.pagos, ...y.pagos]) ps.set(p.id, primero(ps.get(p.id), p, (q) => q.fecha));
     m.pagos = [...ps.values()].sort((p, q) => p.fecha - q.fecha || (p.monto < 0) - (q.monto < 0) || (p.id < q.id ? -1 : 1));
     m.nota = primero(x.nota, y.nota, (n) => n.fecha);
+    // La misma nota puede recibir después el nombre y la cédula del cliente: vale lo último que se escribió.
+    if (x.nota && y.nota && x.nota.fecha === y.nota.fecha && x.nota.numero === y.nota.numero && (x.nota.editada || 0) !== (y.nota.editada || 0)) m.nota = (x.nota.editada || 0) > (y.nota.editada || 0) ? x.nota : y.nota;
     if (x.estado === 'anulada' || y.estado === 'anulada') { m.estado = 'anulada'; m.anulada = Math.min(x.anulada ?? Infinity, y.anulada ?? Infinity); }
   }
   return m;
