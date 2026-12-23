@@ -90,29 +90,64 @@ const campo = (nombre, etiqueta, valor = '', { nota, tipo = 'text', modo, clase,
 const confirmar = (titulo, texto, boton, fn) => dialogo({ titulo, cuerpo: h`<p>${texto}</p>`, pie: h`<button type="button" class="b" data-a="cerrar">Cancelar</button><button class="b rojo">${boton}</button>`, alEnviar: async () => { await fn(); if ($('#d-titulo')?.textContent === titulo) cerrar(); } });
 
 /* ---------- pantallas ---------- */
-function pintar() {
-  if (!S.negocio) return bienvenida();
-  const v = vista();
+// El armazón se conserva: solo cambia el contenido, y la entrada se anima al llegar a otra pantalla.
+let ultima = '';
+function pintar(animar) {
+  if (!S.negocio) { ultima = ''; return bienvenida(); }
+  const v = vista(), clave = `${S.negocio.id}/${v}`, nueva = animar === true || clave !== ultima;
+  ultima = clave;
   document.title = `${v[0].toUpperCase()}${v.slice(1)} · Crecea`;
-  raiz.innerHTML = h`<div class="app"><aside class="lado"><div class="marca">${LOGO}Crecea</div><p class="neg">${S.negocio.nombre}</p>
-    <nav class="nav" aria-label="Secciones">${VISTAS.map((x) => h`<a href="#${x}" ${x === v && h`aria-current="page"`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[x]}"/></svg>${x[0].toUpperCase() + x.slice(1)}</a>`)}</nav>
-    <div class="pie">${S.negocio.clave && h`<button class="txt" data-a="${S.abierto ? 'bloquear' : 'desbloquear'}">${S.abierto ? 'Ocultar costos' : 'Ver costos'}</button>`}<span>Tus datos están en este dispositivo.</span></div></aside>
-    <main id="main" class="${v === 'vender' && S.carro.size ? 'con-carro' : ''}">${S.negocio.demo && h`<div class="nota-ojo"><span>Estás viendo una tienda de ejemplo.</span><button class="txt" data-a="salir-demo">Empezar con mi negocio</button></div>`}${{ inicio, vender, inventario, ventas, ajustes }[v]()}</main></div>`;
+  if (!$('.app')) raiz.innerHTML = h`<div class="app"><aside class="lado"><div class="marca">${LOGO}Crecea</div><p class="neg"></p>
+    <nav class="nav" aria-label="Secciones"><i class="luz" aria-hidden="true"></i>${VISTAS.map((x) => h`<a href="#${x}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[x]}"/></svg>${x[0].toUpperCase() + x.slice(1)}</a>`)}</nav>
+    <div class="pie"></div></aside><main id="main"></main></div>`;
+  $('.neg').textContent = S.negocio.nombre;
+  $('.nav').style.setProperty('--n', VISTAS.indexOf(v));
+  document.querySelectorAll('.nav a').forEach((a) => (a.hash === `#${v}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  $('.pie').innerHTML = h`${S.negocio.clave && h`<button class="txt" data-a="${S.abierto ? 'bloquear' : 'desbloquear'}">${S.abierto ? 'Ocultar costos' : 'Ver costos'}</button>`}<span>Tus datos están en este dispositivo.</span>`;
+  const m = $('#main');
+  m.className = v === 'vender' && S.carro.size ? 'con-carro' : '';
+  m.innerHTML = h`${S.negocio.demo && h`<div class="nota-ojo"><span>Estás viendo una tienda de ejemplo.</span><button class="txt" data-a="salir-demo">Empezar con mi negocio</button></div>`}${{ inicio, vender, inventario, ventas, ajustes }[v]()}`;
+  if (nueva) entrada(m);
+}
+
+/* ---------- movimiento ---------- */
+const quieto = matchMedia('(prefers-reduced-motion: reduce)');
+// Solo pone el orden de entrada; el CSS anima. Sin animación, todo queda visible.
+function entrada(m) {
+  if (quieto.matches || document.hidden) return;
+  m.classList.add('entra');
+  m.querySelectorAll('h1').forEach(palabras);
+  m.querySelectorAll('.cab .sub, .cab .fila, .nota-ojo, .barra, .pan, .aj > div:first-child').forEach((e, i) => e.style.setProperty('--i', Math.min(i, 9)));
+  m.querySelectorAll('.pan').forEach((p) => p.querySelectorAll('.lin, .pv, tbody tr, .chk').forEach((e, i) => e.style.setProperty('--i', Math.min(i, 9))));
+  m.querySelectorAll('[data-cuenta]').forEach(contar);
+}
+function palabras(t) {
+  const ps = t.textContent.split(/\s+/).filter(Boolean);
+  t.replaceChildren(...ps.flatMap((p, i) => { const s = document.createElement('span'); s.className = 'pal'; s.textContent = p; s.style.setProperty('--i', Math.min(i, 9)); return i ? [' ', s] : [s]; }));
+}
+function contar(e) {
+  const fin = +e.dataset.cuenta, texto = e.textContent, t0 = performance.now();
+  if (!fin) return;
+  const paso = (t) => { const x = Math.min(1, Math.max(0, t - t0) / 800); e.textContent = x < 1 ? L.usd(Math.round(fin * (1 - (1 - x) ** 4))) : texto; if (x < 1 && e.isConnected) requestAnimationFrame(paso); };
+  requestAnimationFrame(paso);
+  setTimeout(() => (e.textContent = texto), 1000); // por si la pestaña se oculta a mitad
 }
 const botonTasa = () => { const t = S.negocio.tasa, vieja = !t || t.fecha < inicioDia(); return h`<button class="tasa ${vieja && 'vieja'}" data-a="tasa">${t ? h`$1 = ${L.bs(L.usdABs(100, t.valor))}${vieja && ' · actualizar'}` : 'Poner la tasa del día'}</button>`; };
 
 function bienvenida() {
   document.title = 'Crecea';
   raiz.innerHTML = h`<div class="bien"><div class="c1"><div class="marca" style="padding:0">${LOGO}Crecea</div><h1>Empecemos por tu negocio</h1>
-    <form id="alta" style="display:grid;gap:16px" novalidate>${campo('nombre', '¿Cómo se llama?', '', { extra: h`maxlength="60"` })}${campo('telefono', 'WhatsApp', '', { tipo: 'tel', nota: 'Opcional. Sale en tus notas de entrega.' })}
+    <form id="alta" style="display:grid;gap:16px" novalidate>${campo('nombre', '¿Cómo se llama tu negocio?', '', { extra: h`maxlength="60"` })}${campo('telefono', 'WhatsApp', '', { tipo: 'tel', nota: 'Opcional. Sale en tus notas de entrega.' })}${campo('web', 'Página web', '', { modo: 'url', nota: 'Opcional. Tus clientes la verán en cada nota de entrega.' })}
     <p class="err" role="alert"></p><button class="b p">Crear mi negocio</button></form>
     <div class="fila" style="gap:6px 22px"><button class="txt" data-a="demo">Probar con una tienda de ejemplo</button><button class="txt" data-a="restaurar">Recuperar una copia</button></div>
     <p class="gris">Tus datos se guardan solo en este dispositivo. Haz copias de seguridad para no perderlos.</p></div><div class="c2">${LOGO}</div></div>`;
+  if (!quieto.matches) { const c = $('.c1'); c.classList.add('entra'); palabras($('h1', c)); c.querySelectorAll('.marca, label, .b, .fila, .gris').forEach((e, i) => e.style.setProperty('--i', i)); }
   $('#alta').onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
     if (!d.nombre.trim()) return void ($('.err').textContent = 'Escribe el nombre de tu negocio.');
-    await crearNegocio({ nombre: d.nombre.trim(), telefono: d.telefono.trim() });
+    if (!L.webValida(d.web.trim())) return void ($('.err').textContent = 'Revisa la dirección de tu página web.');
+    await crearNegocio({ nombre: d.nombre.trim(), telefono: d.telefono.trim(), web: d.web.trim() });
   };
 }
 async function crearNegocio(d) {
@@ -133,8 +168,8 @@ function inicio() {
   return h`<div class="cab"><div><h1>${S.negocio.nombre}</h1><p class="sub">${new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div><div class="fila">${botonTasa()}<a class="b p" href="#vender">Vender</a></div></div>
   ${toca && h`<div class="nota-ojo"><span>${respaldo ? `Tu última copia es del ${fecha(respaldo)}.` : 'Aún no tienes una copia de seguridad.'} Si pierdes el teléfono, pierdes los datos.</span><button class="txt" data-a="respaldar">Guardar copia</button></div>`}
   ${!S.productos.length && h`<section class="pan" style="margin-bottom:16px"><h2>Añade tu primer producto</h2><p class="sub">Con el nombre, el precio y la cantidad ya puedes vender.</p><div class="fila" style="margin-top:16px"><button class="b p" data-a="producto">Añadir producto</button><button class="b" data-a="importar">Traer una lista de Excel</button></div></section>`}
-  <div class="dos"><div><section class="pan hoy"><div><h2>Vendido hoy</h2><p class="gran">${L.usd(hoy.vendido)}</p><p>${enBs(hoy.vendido)}</p><p class="gris">${plural(hoy.ventas, 'venta', 'ventas')} · ayer ${L.usd(ayer.vendido)}</p></div>
-    <div class="barras" role="img" aria-label="Ventas de los últimos 7 días: ${dias.map((d) => L.usd(d.v)).join(', ')}">${dias.map((d, i) => h`<div class="${i === 6 && 'h'}" title="${fecha(d.a)}: ${L.usd(d.v)}"><i style="height:${Math.round((d.v / max) * 100)}%"></i>${i === 6 ? 'Hoy' : new Date(d.a).toLocaleDateString('es-VE', { weekday: 'short' }).replace('.', '')}</div>`)}</div></section>
+  <div class="dos"><div><section class="pan hoy"><div><h2>Vendido hoy</h2><p class="gran" data-cuenta="${hoy.vendido}">${L.usd(hoy.vendido)}</p><p>${enBs(hoy.vendido)}</p><p class="gris">${plural(hoy.ventas, 'venta', 'ventas')} · ayer ${L.usd(ayer.vendido)}</p></div>
+    <div class="barras" role="img" aria-label="Ventas de los últimos 7 días: ${dias.map((d) => L.usd(d.v)).join(', ')}">${dias.map((d, i) => h`<div class="${i === 6 && 'h'}" title="${fecha(d.a)}: ${L.usd(d.v)}"><i style="height:${Math.round((d.v / max) * 100)}%;--i:${i}"></i>${i === 6 ? 'Hoy' : new Date(d.a).toLocaleDateString('es-VE', { weekday: 'short' }).replace('.', '')}</div>`)}</div></section>
   <section class="pan"><header><h2>Se están acabando</h2>${pocos.length > 5 && h`<button class="txt" data-a="ver-pocos">Ver los ${pocos.length}</button>`}</header>${pocos.length ? pocos.slice(0, 5).map((p) => h`<div class="lin"><span>${p.nombre}</span>${etStock(p)}</div>`) : h`<p class="nada">Nada por reponer.</p>`}</section>
   <section class="pan"><header><h2>Lo más vendido en 30 días</h2></header>${top.length ? top.map((p) => h`<div class="lin"><span>${p.nombre}</span><span>${plural(p.cant, 'unidad', 'unidades')}</span></div>`) : h`<p class="nada">Aparecerá cuando registres ventas.</p>`}</section></div>
   <div><section class="pan"><header><h2>Este mes</h2></header><div class="lin"><span>Vendido</span><b>${L.usd(mes.vendido)}</b></div><div class="lin"><span>Ganancia${mes.sinCosto > 0 && h`<small>${plural(mes.sinCosto, 'venta', 'ventas')} con productos sin costo</small>`}</span>${verCostos() ? h`<b>${L.usd(mes.ganancia)}</b>` : h`<button class="txt" data-a="desbloquear">Ver con clave</button>`}</div><div class="lin"><span>Cobrado</span><b>${L.usd(mes.cobrado)}</b></div></section>
@@ -165,7 +200,7 @@ function carro() {
   return h`<header><h2>Esta venta</h2>${ls.length > 0 && h`<button class="txt" data-a="vaciar">Vaciar</button>`}</header>${ls.length ? h`${ls.map((l) => h`<div class="lin"><span>${l.p.nombre}<small>${l.cant} × ${L.usd(l.precio)}</small></span><span>${L.usd(l.cant * l.precio)}</span></div>`)}<div class="suma tot"><span>Total</span><span>${L.usd(totalCarro())}</span></div><p class="gris n">${enBs(totalCarro())}</p><button class="b p" style="width:100%;margin-top:16px" data-a="cobrar">Cobrar</button>` : h`<p class="nada">Toca + en un producto para añadirlo.</p>`}`;
 }
 function flota() { const n = [...S.carro.values()].reduce((a, b) => a + b, 0); return n > 0 && h`<button class="flota" data-a="cobrar"><span><b>${L.usd(totalCarro())}</b><small>${plural(n, 'producto', 'productos')}${tasa() && ` · ${enBs(totalCarro())}`}</small></span><em>Cobrar</em></button>` || ''; }
-function pintarVenta() { $('#lista').innerHTML = listaVender(); $('#carro').innerHTML = carro(); $('#flota').innerHTML = flota(); $('#main').className = S.carro.size ? 'con-carro' : ''; }
+function pintarVenta() { $('#lista').innerHTML = listaVender(); $('#carro').innerHTML = carro(); $('#flota').innerHTML = flota(); $('#main').classList.toggle('con-carro', S.carro.size > 0); }
 
 function cobrar() {
   const ms = metodos().filter((m) => m.moneda === 'USD' || tasa());
@@ -314,7 +349,7 @@ function verVenta(id, recien) {
   const debe = L.saldo(v), c = cliente(v.cliente_id);
   dialogo({
     titulo: recien ? 'Venta registrada' : `Venta n.º ${v.numero}`,
-    cuerpo: h`<div class="fila"><span class="gris">${fecha(v.fecha)}, ${hora(v.fecha)}${c && ` · ${c.nombre}`}</span>${etVenta(v)}</div><div class="res">${v.lineas.map((l) => h`<div class="suma"><span>${l.cant} × ${l.nombre}</span><span>${L.usd(l.cant * l.precio)}</span></div>`)}${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${v.tasa && h`<p class="gris n">${L.bs(L.usdABs(v.total, v.tasa))} a ${L.verTasa(v.tasa)}</p>`}</div>
+    cuerpo: h`${recien && h`<svg class="hecho" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M19 33.5 28.5 43 46 23"/></svg>`}<div class="fila"><span class="gris">${fecha(v.fecha)}, ${hora(v.fecha)}${c && ` · ${c.nombre}`}</span>${etVenta(v)}</div><div class="res">${v.lineas.map((l) => h`<div class="suma"><span>${l.cant} × ${l.nombre}</span><span>${L.usd(l.cant * l.precio)}</span></div>`)}${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${v.tasa && h`<p class="gris n">${L.bs(L.usdABs(v.total, v.tasa))} a ${L.verTasa(v.tasa)}</p>`}</div>
       ${v.pagos.length > 0 && h`<div>${v.pagos.map((p) => h`<div class="lin"><span>${{ cobro: '', abono: 'Abono · ', vuelto: 'Vuelto · ', devolucion: 'Devuelto · ' }[p.tipo]}${L.metodo(p.metodo)?.nombre}<small>${fecha(p.fecha)}</small></span><span>${L.importe(p.monto, p.moneda)}${p.moneda === 'VES' && h`<small>${L.usd(p.usd)}</small>`}</span></div>`)}</div>`}
       ${verCostos() && v.estado === 'vigente' && !recien && h`<p class="gris">Ganancia: ${L.usd(L.resumen([v], v.fecha, v.fecha + 1).ganancia)}${v.lineas.some((l) => l.costo === null) && ' (hay productos sin costo)'}</p>`}`,
     pie: v.estado === 'vigente' && h`${!recien && h`<button type="button" class="b rojo" data-a="anular" data-id="${v.id}">Anular</button>`}${debe > 0 && h`<button type="button" class="b" data-a="abonar" data-id="${v.id}">Registrar abono</button>`}<button type="button" class="b" data-a="nota" data-id="${v.id}">Nota de entrega</button>${recien && h`<button type="button" class="b p" data-a="cerrar">Listo</button>`}`,
@@ -385,7 +420,7 @@ const seccion = (t, d, c) => h`<section class="aj"><div><h2>${t}</h2><p class="s
 function ajustes() {
   const n = S.negocio, f = n.fiscal;
   return h`<div class="cab"><h1>Ajustes</h1></div>
-  ${seccion('Tu negocio', 'Aparece en tus notas de entrega. El enlace puede ser tu página web; si no tienes, se usa tu WhatsApp.', h`<div class="lista"><div class="lin"><span>Nombre</span><b>${n.nombre}</b></div><div class="lin"><span>WhatsApp</span><span>${n.telefono || '—'}</span></div><div class="lin"><span>Enlace para pedidos</span><span>${L.enlaceNegocio(n) ? h`<a target="_blank" rel="noopener" href="${L.enlaceNegocio(n)}">${L.enlaceNegocio(n).replace(/^https?:\/\//, '')}</a>` : '—'}</span></div><div class="lin"><span>Datos fiscales</span><span>${f?.rif || 'Sin registrar'}</span></div></div><button class="b" data-a="editar-negocio">Editar</button>`)}
+  ${seccion('Tu negocio', 'Aparece en tus notas de entrega. Si no tienes página web, tus clientes verán el enlace a tu WhatsApp.', h`<div class="lista"><div class="lin"><span>Nombre</span><b>${n.nombre}</b></div><div class="lin"><span>WhatsApp</span><span>${n.telefono || '—'}</span></div><div class="lin"><span>Página web</span><span>${n.web ? h`<a target="_blank" rel="noopener" href="${L.enlaceNegocio(n)}">${n.web.replace(/^https?:\/\//i, '')}</a>` : h`<button class="txt" data-a="editar-negocio" data-id="web">Añadir</button>`}</span></div><div class="lin"><span>Datos fiscales</span><span>${f?.rif || 'Sin registrar'}</span></div></div><button class="b" data-a="editar-negocio">Editar</button>`)}
   ${seccion('Cobros', 'Elige qué métodos aceptas. Las deudas siempre se guardan en dólares.', h`<div class="lista">${L.METODOS.map((m) => h`<label class="chk"><input type="checkbox" data-metodo="${m.id}" ${n.metodos.includes(m.id) && 'checked'}>${m.nombre}</label>`)}</div><label class="chk"><input type="checkbox" data-credito ${n.credito && 'checked'}>Permitir ventas a crédito</label>`)}
   ${seccion('Clave para los costos', 'Oculta costos y ganancias a quien use la app contigo. Protege la pantalla, pero no cifra los datos del dispositivo.', n.clave ? h`<p>Clave activada. ${S.abierto ? 'Ahora se ven los costos.' : 'Los costos están ocultos.'}</p><div class="fila"><button class="b" data-a="${S.abierto ? 'bloquear' : 'desbloquear'}">${S.abierto ? 'Ocultar costos' : 'Ver costos'}</button><button class="b" data-a="quitar-clave">Quitar clave</button></div>` : h`<button class="b" data-a="poner-clave">Crear clave</button>`)}
   ${seccion('Copia de seguridad', 'Todo vive en este dispositivo. Si se daña o borras los datos del navegador, solo podrás recuperarlo con una copia.', h`<p>${n.respaldo ? `Última copia: ${fecha(n.respaldo)}, ${hora(n.respaldo)}.` : 'Aún no has guardado ninguna.'}</p><div class="fila"><button class="b p" data-a="respaldar">Guardar copia</button><button class="b" data-a="restaurar">Recuperar una copia</button></div><p class="gris">Guárdala fuera del teléfono: en Google Drive o en tu correo. Incluye tus costos.</p>`)}
@@ -393,14 +428,15 @@ function ajustes() {
   ${seccion('Plan', 'Crecea está en pruebas: todo lo que ya funciona está abierto y no se cobra nada.', h`<div class="plan">${PLANES.map(([a, p, d]) => h`<div><b>${a}</b><p>${p}</p><p class="gris">${d}</p></div>`)}</div>`)}
   ${instalar && seccion('Instalar', 'Ponla en tu pantalla de inicio y ábrela como cualquier otra app.', h`<button class="b" data-a="instalar">Instalar Crecea</button>`)}`;
 }
-function editarNegocio() {
+function editarNegocio(foco) {
   const n = S.negocio, f = n.fiscal || {};
   dialogo({
     titulo: 'Tu negocio', cuerpo: h`<div class="campos">${campo('nombre', 'Nombre', n.nombre, { clase: 't' })}${campo('telefono', 'WhatsApp', n.telefono, { tipo: 'tel' })}${campo('web', 'Página web', n.web, { nota: 'Opcional', modo: 'url' })}</div><h3>Datos fiscales</h3><p class="gris">Déjalos vacíos si aún no tienes registro. Crecea emite notas de entrega, no facturas fiscales.</p><div class="campos">${campo('razon', 'Razón social', f.razon)}${campo('rif', 'RIF', f.rif)}${campo('direccion', 'Dirección fiscal', f.direccion, { clase: 't' })}</div>`, pie: h`<button class="b p" style="flex:1">Guardar</button>`,
+    alPintar: (f) => foco && f.elements[foco].focus(),
     alEnviar: async (d) => {
       for (const k in d) d[k] = d[k].trim();
       if (!d.nombre) error('Escribe el nombre de tu negocio.');
-      if (d.web && !URL.canParse(/^https?:\/\//i.test(d.web) ? d.web : `https://${d.web}`)) error('Revisa la dirección de tu página web.');
+      if (!L.webValida(d.web)) error('Revisa la dirección de tu página web.');
       await guardarNegocio({ nombre: d.nombre, telefono: d.telefono, web: d.web, fiscal: d.razon || d.rif || d.direccion ? { razon: d.razon, rif: d.rif, direccion: d.direccion } : null });
       cerrar(); avisar('Datos guardados');
     },
@@ -489,9 +525,9 @@ const A = {
   desbloquear: () => pedirClave('Ver costos', 'Ver costos', abrirCostos), 'quitar-clave': () => pedirClave('Quitar clave', 'Quitar clave', async () => { S.abierto = false; await guardarNegocio({ clave: null }); avisar('Clave quitada'); }),
   respaldar: () => conPermiso(respaldar), restaurar: () => (S.negocio ? conPermiso(restaurar) : restaurar()),
   modo: (m) => { S.modo = m; pintar(); }, vaciar: () => { S.carro.clear(); pintarVenta(); },
-  mas: (id) => { const p = S.productos.find((x) => x.id === id), n = S.carro.get(id) || 0; if (n < p.stock) S.carro.set(id, n + 1); pintarVenta(); $(`[data-a=mas][data-id="${id}"]`)?.focus({ preventScroll: true }); },
+  mas: (id) => { const p = S.productos.find((x) => x.id === id), n = S.carro.get(id) || 0; if (n < p.stock) S.carro.set(id, n + 1); pintarVenta(); if (!n && S.carro.size === 1) $('.flota')?.classList.add('llega'); const b = $(`[data-a=mas][data-id="${id}"]`); b?.focus({ preventScroll: true }); b?.previousElementSibling?.classList.add('salta'); },
   menos: (id) => { const n = S.carro.get(id) - 1; n > 0 ? S.carro.set(id, n) : S.carro.delete(id); pintarVenta(); ($(`[data-a=menos][data-id="${id}"]`) || $(`[data-a=mas][data-id="${id}"]`))?.focus({ preventScroll: true }); },
-  tab: (t) => { S.tab = t; pintar(); }, 'mas-ventas': () => { S.tope += 60; pintar(); }, 'ver-pocos': () => { S.filtro = 'pocos'; S.busca = ''; location.hash = 'inventario'; },
+  tab: (t) => { S.tab = t; pintar(true); }, 'mas-ventas': () => { S.tope += 60; pintar(); }, 'ver-pocos': () => { S.filtro = 'pocos'; S.busca = ''; location.hash = 'inventario'; },
   cambiar: async (id) => { cambiarA(id); location.hash = 'inicio'; await refrescar(); },
   'otro-negocio': () => dialogo({ titulo: 'Añadir otro negocio', cuerpo: campo('nombre', 'Nombre del negocio'), pie: h`<button class="b p" style="flex:1">Crear negocio</button>`, alEnviar: async (d) => { if (!d.nombre.trim()) error('Escribe el nombre.'); await crearNegocio({ nombre: d.nombre.trim() }); cerrar(); } }),
   'borrar-producto': (id) => confirmar('¿Eliminar este producto?', 'Deja de aparecer en tu inventario. Las ventas que ya hiciste con él se conservan.', 'Eliminar', async () => { await guardar(async (t) => t.pon('productos', { ...(await t.dame('productos', id)), baja: Date.now(), actualizado: Date.now() })); S.carro.delete(id); pintar(); avisar('Producto eliminado'); }),

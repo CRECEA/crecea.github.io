@@ -68,3 +68,7 @@ test('teléfonos y enlaces', () => {
   assert.equal(L.telefonoWa('0414-123.45.67'), '584141234567'); assert.equal(L.telefonoWa('+58 414 1234567'), '584141234567');
   assert.equal(L.enlaceNegocio({ web: 'tienda.com', telefono: '1' }), 'https://tienda.com'); assert.equal(L.enlaceNegocio({ telefono: '04141234567' }), 'https://wa.me/584141234567');
 });
+test('página web', () => {
+  for (const w of ['', 'mitienda.com', 'https://mitienda.github.io/', 'instagram.com/mi_tienda', 'www.tienda.com.ve/a?b=1']) assert.ok(L.webValida(w), w);
+  for (const w of ['no es web', 'mitienda', 'javascript:alert(1)', 'https://', 'yo@correo.com']) assert.ok(!L.webValida(w), w);
+});

@@ -183,6 +183,7 @@ export function telefonoWa(t) {
   const d = String(t || '').replace(/\D/g, '').replace(/^00/, '');
   return d.startsWith('0') ? `58${d.slice(1)}` : d.length === 10 && d.startsWith('4') ? `58${d}` : d;
 }
+export const webValida = (w) => !w || (/^(https?:\/\/)?[^\s/@:]+\.[^\s/@:.]{2,}([/?#:]\S*)?$/i.test(w) && URL.canParse(enlaceNegocio({ web: w })));
 export function enlaceNegocio(n) {
   if (n.web) return /^https?:\/\//i.test(n.web) ? n.web : `https://${n.web}`;
   return n.telefono ? `https://wa.me/${telefonoWa(n.telefono)}` : '';
