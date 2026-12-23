@@ -1,7 +1,7 @@
 import * as L from './logica.js';
 import * as db from './db.js';
 import { hayNube, hayIA, hayCorreos } from './config.js';
-import { aplicar, cuadrar, vincular, crearSincro } from './sincro.js';
+import { aplicar, cuadrar, vincular, unirVacios, crearSincro } from './sincro.js';
 import { valido } from './fusion.js';
 import { encoger, leerArchivos } from './importa.js';
 
@@ -218,20 +218,44 @@ function pantallaAcceso() {
 /* cuenta */
 let sincro = null, soltar = null, intento = 0, abierta = false;
 const usarNube = () => import('./nube.js');
-async function conNube(fn) { const n = await usarNube().catch(() => error('No hay internet. Conéctate para continuar.')); try { return await fn(n); } catch (x) { if (x instanceof L.ErrorVenta) throw x; const m = n.mensaje(x); if (!m) console.error(x); error(m || 'No se pudo conectar con tu cuenta. Inténtalo otra vez.'); } }
+const sinVerificar = Symbol(); // la cuenta existe, pero su correo está sin verificar
+async function conNube(fn) { const n = await usarNube().catch(() => error('No hay internet. Conéctate para continuar.')); try { return await fn(n); } catch (x) { if (x instanceof L.ErrorVenta) throw x; if (x?.code === 'email_not_confirmed') return sinVerificar; const m = n.mensaje(x); if (!m) console.error(x); error(m || 'No se pudo conectar con tu cuenta. Inténtalo otra vez.'); } }
 async function acceder({ correo, clave }, crear) {
   correo = correo.trim();
   if (!/^\S+@\S+\.\S+$/.test(correo)) error('Revisa el correo.');
   if (crear ? clave.length < 8 : !clave) error(crear ? 'Usa una contraseña de al menos 8 letras o números.' : 'Escribe tu contraseña.');
+  await iniciar((n) => (crear ? n.registrar(correo, clave) : n.entrar(correo, clave)), crear, async (u) => {
+    if (u === sinVerificar) await conNube((n) => n.reenviar(correo, 'signup')).catch((x) => { if (!/Espera un minuto/.test(x.message)) throw x; });
+    dialogoCodigo(correo);
+  });
+}
+// Termina de entrar con el usuario que devuelva `fn`. `falta` se llama si antes hay que verificar el correo.
+async function iniciar(fn, nueva, falta) {
   desconectar(); // nada de la sesión anterior puede seguir en marcha con la nueva
-  let u; try { u = await conNube((n) => (crear ? n.registrar(correo, clave) : n.entrar(correo, clave))); } catch (x) { conectar(); throw x; }
+  let u; try { u = await conNube(fn); } catch (x) { conectar(); throw x; }
+  if (u === sinVerificar || u.pendiente) { conectar(); return falta(u); }
   if (S.cuenta && S.cuenta.uid !== u.uid) { await conNube((n) => n.salir()); error(`En este dispositivo hay datos de ${S.cuenta.correo}. Entra con esa cuenta o cierra su sesión primero.`); }
-  if (!S.cuenta && !(await vincular(u, crear))) { canal?.postMessage('cuenta'); location.reload(); return; }
-  S.nube = ''; S.buscando = !crear; S.sinCuenta = false;
+  if (!S.cuenta && !(await vincular(u, nueva))) { canal?.postMessage('cuenta'); location.reload(); return; }
+  S.nube = ''; S.buscando = S.recien = !nueva; S.sinCuenta = false;
   if (dlg.open) cerrar();
   canal?.postMessage('cuenta'); await refrescar(); conectar();
-  avisar(crear ? 'Cuenta creada' : 'Entraste a tu cuenta');
+  avisar(nueva ? 'Cuenta creada' : 'Entraste a tu cuenta');
 }
+const campoCodigo = h`<label class="c">Código<input name="codigo" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="······"><small>Llega en un minuto. Mira también en correo no deseado.</small></label>`;
+const leerCodigo = (t) => { const c = t.replace(/\D/g, ''); return c.length === 6 ? c : error('El código tiene 6 números.'); };
+// Botón «Enviar otro código», con espera de un minuto entre envíos.
+function usaReenvio(f, correo, tipo) {
+  const b = $('[data-reenviar]', f); let quedan = 60, reloj;
+  const contarAtras = () => { b.disabled = quedan > 0; b.textContent = quedan > 0 ? `Enviar otro código en ${quedan} s` : 'Enviar otro código'; if (quedan-- <= 0 || !f.isConnected) clearInterval(reloj); };
+  const empezar = () => { quedan = 60; clearInterval(reloj); reloj = setInterval(contarAtras, 1000); contarAtras(); };
+  b.onclick = async () => { b.disabled = true; $('.err', f).textContent = ''; try { await conNube((n) => n.reenviar(correo, tipo)); avisar('Te enviamos otro código'); } catch (x) { $('.err', f).textContent = x.message; } empezar(); };
+  empezar();
+}
+const dialogoCodigo = (correo) => dialogo({
+  titulo: 'Verifica tu correo', cuerpo: h`<p>Escribe el código que enviamos a <b>${correo}</b>.</p>${campoCodigo}<button type="button" class="txt" data-reenviar></button>`, pie: h`<button class="b p" style="flex:1">Verificar</button>`,
+  alPintar: (f) => { usaReenvio(f, correo, 'signup'); f.elements.codigo.focus(); },
+  alEnviar: async (d) => { const c = leerCodigo(d.codigo); await iniciar((n) => n.verificar(correo, c, 'signup'), true, () => error('No se pudo verificar. Pide otro código.')); },
+});
 function desconectar() { intento++; abierta = false; sincro?.parar(); sincro = null; soltar?.(); soltar = null; }
 // Una sola pestaña sincroniza; las demás se enteran por el canal.
 function conectar() {
@@ -241,10 +265,19 @@ function conectar() {
     const nube = await usarNube(), u = await nube.sesion();
     if (!S.cuenta || !vale()) return;
     if (u?.uid !== S.cuenta.uid) return alEstado('sesion', 0);
-    sincro = crearSincro({ nube, uid: u.uid, alEstado, alGrande: () => avisar('Un registro es demasiado grande y se queda solo en este dispositivo.'), alCambiar: async (primera) => { if (primera) S.buscando = false; canal?.postMessage('cambio'); await repintar(); } });
+    sincro = crearSincro({ nube, uid: u.uid, alEstado, alGrande: () => avisar('Un registro es demasiado grande y se queda solo en este dispositivo.'), alCambiar: async (primera) => { if (primera) { await elegirNegocio(S.recien); S.buscando = S.recien = false; } canal?.postMessage('cambio'); await repintar(); } });
   };
   const turno = () => new Promise((ok) => { if (!vale()) return ok(); soltar = ok; abrir().catch((x) => { if (!vale()) return; console.error(x); alEstado('error', 0); setTimeout(() => vale() && reconectar(), 45e3); }); });
   if (navigator.locks) navigator.locks.request('crecea-sincro', turno); else turno();
+}
+// Tras bajar la cuenta se abre el negocio que tiene los datos, no uno vacío que ya estuviera en este equipo.
+async function elegirNegocio(recienEntrado) {
+  const cambio = await unirVacios((x) => plano(x).trim()); let destino = cambio[S.actual];
+  if (!destino && recienEntrado) {
+    const hay = async (n) => (await db.leer('productos', n.id)).length + (await db.leer('ventas', n.id)).length, ns = (await db.leer('negocios')).filter((n) => !n.baja), actual = ns.find((n) => n.id === S.actual);
+    if (!actual || !(await hay(actual))) for (const n of ns) if (n !== actual && await hay(n)) { destino = n.id; break; }
+  }
+  if (destino) cambiarA(destino);
 }
 const reconectar = () => { desconectar(); conectar(); };
 function alEstado(e, faltan) {
@@ -266,9 +299,19 @@ const cambiarClave = () => dialogo({
   alEnviar: async (d) => { if (d.clave.length < 8) error('Usa al menos 8 letras o números.'); if (d.clave !== d.otra) error('Las dos contraseñas no coinciden.'); await conNube((n) => n.cambiarClave(d.clave)); cerrar(); avisar('Contraseña cambiada'); },
 });
 const olvido = () => dialogo({
-  titulo: 'Cambiar la contraseña', cuerpo: h`<p>Te enviamos un enlace para crear una nueva.</p><label class="c">Correo<input name="correo" type="email" value="${$('#acceso')?.elements.correo.value || S.cuenta?.correo}" autocomplete="email"></label>`, pie: h`<button class="b p" style="flex:1">Enviar enlace</button>`,
-  alEnviar: async (d) => { if (!/^\S+@\S+\.\S+$/.test(d.correo.trim())) error('Revisa el correo.'); await conNube((n) => n.recuperar(d.correo.trim())); cerrar(); avisar('Si hay una cuenta con ese correo, el enlace ya va en camino'); },
+  titulo: 'Recuperar tu contraseña', cuerpo: h`<p>Te enviamos un código para crear una nueva.</p><label class="c">Correo<input name="correo" type="email" value="${$('dialog form')?.elements.correo?.value || $('#acceso')?.elements.correo.value || S.cuenta?.correo}" autocomplete="email" inputmode="email" autocapitalize="off"></label>`, pie: h`<button class="b p" style="flex:1">Enviar código</button>`,
+  alEnviar: async (d) => { const correo = d.correo.trim(); if (!/^\S+@\S+\.\S+$/.test(correo)) error('Revisa el correo.'); await conNube((n) => n.reenviar(correo, 'recovery')); dialogoNuevaClave(correo); },
 });
+const dialogoNuevaClave = (correo) => { let verificado = null; dialogo({
+  titulo: 'Crea una contraseña nueva', cuerpo: h`<p>Si hay una cuenta con <b>${correo}</b>, el código ya va en camino.</p>${campoCodigo}<label class="c">Contraseña nueva<input name="clave" type="password" autocomplete="new-password"><small>Mínimo 8 letras o números.</small></label><button type="button" class="txt" data-reenviar></button>`, pie: h`<button class="b p" style="flex:1">Guardar y entrar</button>`,
+  alPintar: (f) => { usaReenvio(f, correo, 'recovery'); f.elements.codigo.focus(); },
+  alEnviar: async (d) => {
+    const c = leerCodigo(d.codigo); if (d.clave.length < 8) error('Usa al menos 8 letras o números.');
+    // El código sirve una sola vez: si luego falla la contraseña, no se vuelve a pedir.
+    await iniciar(async (n) => { verificado ??= await n.verificar(correo, c, 'recovery'); try { await n.cambiarClave(d.clave); } catch (x) { if (x?.code !== 'same_password') throw x; } return verificado; }, false, () => error('No se pudo verificar. Pide otro código.'));
+    avisar('Contraseña cambiada');
+  },
+}); };
 const dialogoCuenta = (modo = 'crear') => { const crear = modo === 'crear' && !S.cuenta; dialogo({
   titulo: crear ? 'Crear tu cuenta' : 'Entrar a tu cuenta', cuerpo: h`<p>${S.cuenta ? 'Escribe tu contraseña para seguir guardando en tu cuenta.' : `${S.negocio.demo ? 'La tienda de ejemplo se cerrará.' : `Lo que ya tienes en ${S.negocio.nombre} se añade a tu cuenta.`}`}</p>${camposAcceso(crear, S.cuenta?.correo)}<div class="fila" style="gap:6px 22px">${!S.cuenta && h`<button type="button" class="txt" data-a="cuenta" data-id="${crear ? 'entrar' : 'crear'}">${crear ? 'Ya tengo cuenta' : 'Crear una cuenta'}</button>`}${!crear && hayCorreos() && h`<button type="button" class="txt" data-a="olvido">Olvidé mi contraseña</button>`}</div>`,
   pie: h`<button class="b p" style="flex:1">${crear ? 'Crear mi cuenta' : 'Entrar'}</button>`, alEnviar: (d) => acceder(d, crear),

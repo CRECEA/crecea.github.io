@@ -55,6 +55,21 @@ export const vincular = (cuenta, nueva) => db.transaccion(async (t) => {
 });
 
 const TOPE = 650e3; // las reglas de la cuenta rechazan registros mayores, y uno solo frenaría a los demás
+// Quien creó su negocio en dos equipos antes de tener cuenta acaba con uno vacío repetido. Si hay otro con el mismo nombre
+// y con datos, el vacío se retira y el bueno hereda lo que le falte. Devuelve { vacío: bueno }.
+export const unirVacios = (igual) => db.transaccion(async (t) => {
+  const vivos = (await t.todos('negocios')).filter((n) => !n.baja && !n.demo), usado = new Map(), cambio = {};
+  for (const n of vivos) { let u = 0; for (const a of ['productos', 'ventas', 'clientes']) u += (await t.todos(a, n.id)).length; usado.set(n.id, u); }
+  for (const v of vivos) {
+    if (usado.get(v.id)) continue;
+    const b = vivos.find((n) => usado.get(n.id) && igual(n.nombre) === igual(v.nombre)); if (!b) continue;
+    const ahora = Date.now(), faltan = Object.fromEntries(['telefono', 'web', 'logo', 'fiscal'].filter((k) => !b[k] && v[k]).map((k) => [k, v[k]]));
+    if (Object.keys(faltan).length) t.pon('negocios', Object.assign(b, faltan, { actualizado: ahora }));
+    t.pon('negocios', { ...v, baja: ahora, actualizado: ahora }); cambio[v.id] = b.id;
+  }
+  return cambio;
+});
+
 export function crearSincro({ nube, uid, alCambiar, alEstado, alGrande }) {
   let parar = null, listo = false, subiendo = false, otra = false, vivo = true, reloj, cadena = Promise.resolve();
   const estado = async (e) => vivo && alEstado(e, await db.porSubir());

@@ -6,14 +6,21 @@ async function sdk() { return (sb ??= (await import('./supabase/supabase.js')).c
 const TEXTOS = {
   user_already_exists: 'Ya hay una cuenta con ese correo. Entra con tu contraseña.', email_exists: 'Ya hay una cuenta con ese correo. Entra con tu contraseña.', email_address_invalid: 'Revisa el correo.', validation_failed: 'Revisa el correo.',
   invalid_credentials: 'El correo o la contraseña no son correctos.', weak_password: 'Usa una contraseña más larga, con letras y números.', same_password: 'Esa ya es tu contraseña. Escribe otra.',
-  over_request_rate_limit: 'Demasiados intentos. Espera unos minutos.', over_email_send_rate_limit: 'Demasiados correos seguidos. Espera una hora.',
+  otp_expired: 'El código no es correcto o ya venció. Pide otro.', otp_disabled: 'El código no es correcto o ya venció. Pide otro.',
+  over_request_rate_limit: 'Demasiados intentos. Espera unos minutos.', over_email_send_rate_limit: 'Acabamos de enviarte un correo. Espera un minuto antes de pedir otro.',
 };
 export const mensaje = (x) => TEXTOS[x?.code] || (x?.name === 'AuthRetryableFetchError' ? 'No se pudo conectar. Revisa tu internet e inténtalo otra vez.' : null);
 const dato = (u) => (u ? { uid: u.id, correo: u.email } : null);
 const bien = ({ data, error }) => { if (error) throw error; return data; };
-export const registrar = async (email, password) => { const { user, session } = bien(await (await sdk()).auth.signUp({ email, password })); if (!session) throw new Error('El proyecto pide confirmar el correo.'); return dato(user); };
+// Con la verificación activa todavía no hay sesión: devuelve { pendiente } y falta escribir el código que llega al correo.
+export const registrar = async (email, password) => {
+  const { user, session } = bien(await (await sdk()).auth.signUp({ email, password }));
+  if (!session && user?.identities?.length === 0) throw { code: 'user_already_exists' }; // Supabase no lo dice como error
+  return session ? dato(user) : { pendiente: true };
+};
+export const verificar = async (email, token, type) => dato(bien(await (await sdk()).auth.verifyOtp({ email, token, type })).user);
+export const reenviar = async (email, type) => { const { auth } = await sdk(); bien(type === 'recovery' ? await auth.resetPasswordForEmail(email) : await auth.resend({ type, email })); };
 export const entrar = async (email, password) => dato(bien(await (await sdk()).auth.signInWithPassword({ email, password })).user);
-export const recuperar = async (email) => { bien(await (await sdk()).auth.resetPasswordForEmail(email)); };
 export const cambiarClave = async (password) => { bien(await (await sdk()).auth.updateUser({ password })); };
 export const salir = async () => { await (await sdk()).auth.signOut({ scope: 'local' }); };
 // Sin internet lanza un error en vez de decir que no hay sesión.
