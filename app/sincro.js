@@ -46,7 +46,7 @@ export const vincular = (cuenta, nueva) => db.transaccion(async (t) => {
   t.vacia('cola'); t.meta({ id: 'cuenta', cursor: 0, ...cuenta });
   for (const n of await t.todos('negocios')) {
     const ps = await t.todos('productos', n.id), vs = await t.todos('ventas', n.id);
-    if (n.demo || (!nueva && !ps.length && !vs.length && !n.logo && !n.fiscal && !n.telefono && !n.web)) { await t.quitaNegocio(n.id); continue; }
+    if (n.demo || (!nueva && !ps.length && !vs.length && !n.logo && !n.fiscal && !n.telefono && !n.web && !n.pie)) { await t.quitaNegocio(n.id); continue; }
     const ms = await t.todos('movimientos', n.id); t.ponLocal('movimientos', ...(await cuadrar(t, ps, ms)));
     t.encolar('negocios', n.id);
     for (const a of db.ALMACENES.slice(1)) for (const x of await t.todos(a, n.id)) t.encolar(a, x.id);
@@ -70,7 +70,7 @@ export async function repetidos(negocios, igual) {
 export const heredar = (pares) => db.transaccion(async (t) => {
   for (const [v, b] of Object.entries(pares)) {
     const de = await t.dame('negocios', v), a = await t.dame('negocios', b), n = { ...a }; let cambio = false;
-    for (const k of ['telefono', 'web', 'logo']) if (!n[k] && de[k]) { n[k] = de[k]; cambio = true; }
+    for (const k of ['telefono', 'web', 'logo', 'pie']) if (!n[k] && de[k]) { n[k] = de[k]; cambio = true; }
     for (const k in de.fiscal || {}) if (!n.fiscal?.[k] && de.fiscal[k]) { n.fiscal = { razon: '', rif: '', direccion: '', ...n.fiscal, [k]: de.fiscal[k] }; cambio = true; }
     if (cambio) t.pon('negocios', { ...n, actualizado: Date.now() });
   }
