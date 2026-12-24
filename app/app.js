@@ -639,7 +639,7 @@ function historial() {
         if (!archivos.length) return; $('.err', f).textContent = ''; ver('lee');
         try {
           const todas = new Map(); sueltas = 0;
-          for (const [n, a] of archivos.entries()) for (const { nombre, filas } of await tablasDeArchivo(a)) {
+          for (const [n, a] of archivos.entries()) for (const { nombre, filas } of H.deTreinta(await tablasDeArchivo(a))) {
             if (/gasto|egreso|inventario|proveedor/i.test(nombre)) { sueltas++; continue; }
             const d = H.detectar(filas), cab = filas[d.cab] || [], ancho = filas.slice(d.cab, d.cab + 30).reduce((m, x) => Math.max(m, x.length), 0), bs = H.pareceBs(filas, d), firma = JSON.stringify([bs, cab.map((x) => plano(x))]);
             if (!ancho || filas.length < d.cab + 2) continue;

@@ -1,5 +1,5 @@
 // Guarda la app en el teléfono para abrirla sin internet. Sube VERSION en cada publicación.
-const VERSION = 'crecea-11';
+const VERSION = 'crecea-12';
 const ARCHIVOS = ['./', 'estilos.css', 'portada.js', 'app.js', 'logica.js', 'db.js', 'fusion.js', 'sincro.js', 'importa.js', 'historial.js', 'paginas.js', 'nube.js', 'config.js', 'supabase/supabase.js', 'outfit.woff2', 'manifest.webmanifest', 'iconos/icono.svg', 'iconos/192.png', 'iconos/512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS.map((a) => new Request(a, { cache: 'reload' }))))));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('crecea-') && k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

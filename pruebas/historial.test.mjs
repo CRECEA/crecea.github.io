@@ -85,3 +85,20 @@ test('el mismo archivo da los mismos identificadores en otra zona horaria', asyn
   const ids = ['America/Caracas', 'Europe/Madrid'].map((TZ) => execFileSync(process.execPath, ['--input-type=module', '-e', `import * as H from '${url}'; const f=[['Fecha','Total'],['15/03/2025','10']],d=H.detectar(f); console.log((await H.preparar([{nombre:'a',ventas:H.leerVentas(f,{...d,orden:'dmy'}).ventas}],{negocio_id:'n',ahora:1,lote:'l'})).ventas[0].id)`], { env: { ...process.env, TZ } }).toString());
   assert.equal(ids[0], ids[1]);
 });
+test('el reporte de Treinta: dos hojas con las mismas ventas y hora de Colombia', async () => {
+  const c1 = ['', 'Fecha', 'Consecutivo', 'Tipo', 'Vendedor', 'Descripción', 'Categoría de gasto', 'Contacto', 'Estado', 'M. de pago', 'Descuento', 'Valor', 'Costo'], c2 = ['', 'Fecha', 'Consecutivo', 'Tipo', 'Vendedor', 'Contacto', 'Producto', 'Tipo de ítem', 'SKU', 'Cant.', 'Precio unitario', 'Costo', 'Descuento', 'Total'];
+  const v = (f, n, d, m, val, cos, e = 'Pagada') => ['', f, n, 'Venta', 'Ana', d, 'No Aplica', '-', e, m, 0, val, cos], p = (f, n, d, q, pr, c) => ['', f, n, 'Venta', 'Ana', '-', d, 'Producto', '', q, pr, c, 0, q * pr];
+  const F = 46028.95833333333, G = 46038.5, hojas = [{ nombre: 'Hoja1', filas: [['', 'Mi tienda'], c1, v(F, 1, '1 Vaso', 'Pago móvil', 10, 4), v(G, 2, '2 Vaso, 1 Taza', 'Efectivo', 25, 11), v(G, 3, 'Reparación', 'Binance', 7, 0), ['', G, 4, 'Gasto', 'Ana', 'Luz', 'Servicios', '-', 'Pagada', 'Efectivo', 0, 9, 0]] }, { nombre: 'Hoja2', filas: [['', 'Productos'], c2, p(G, 2, 'Vaso', 2, 10, 4), p(G, 2, 'Taza', 1, 5, 3), p(F, 1, 'Vaso', 1, 10, 4)] }];
+  const r = H.deTreinta(hojas).map((h) => lee(h.filas)), vs = (await prepara(r.flatMap((x) => x.ventas))).ventas.sort((a, b) => a.importada.ref - b.importada.ref);
+  assert.deepEqual(vs.map((x) => [x.importada.ref, x.total, L.nombrePago(x.pagos[0])]), [['1', 1000, 'Pago móvil'], ['2', 2500, 'Efectivo $'], ['3', 700, 'Binance']]);
+  assert.equal(vs[0].fecha, dia(2026, 1, 7)); assert.equal(vs[1].fecha, dia(2026, 1, 16, 13)); assert.equal(L.resumen(vs, 0, Infinity).ganancia, 4200 - 1500); assert.equal(vs[1].lineas.length, 2);
+  assert.equal(H.deTreinta([{ nombre: '', filas: [['Fecha', 'Total'], ['1/1/2025', 5]] }])[0].filas.length, 2);
+});
+test('Treinta: abonos, gastos con el mismo número, ventas sin número y reportes que se solapan', async () => {
+  const c1 = ['Fecha', 'Consecutivo', 'Tipo', 'Descripción', 'Estado', 'M. de pago', 'Valor', 'Abonado'], c2 = ['Fecha', 'Consecutivo', 'Tipo', 'Producto', 'Cant.', 'Precio unitario', 'Costo', 'Total'], G = 46038.5;
+  const A = [c1, [G, 10, 'Venta', '1 Vaso, 1 Taza', 'Parcial', 'Efectivo', 100, 60], [G, 10, 'Gasto', 'Vasos', 'Pagada', 'Binance', 100, ''], [G, '', 'Venta', 'Suelta', 'Pagada', 'Efectivo', 8, 8]], B = [c2, [G, 10, 'Venta', 'Vaso', 1, 50, 20, 50], [G, 10, 'Venta', 'Taza', 1, '', 20, 50], [G, 10, 'Gasto', 'Vaso', 1, 100, 0, 100]];
+  const va = async (hs) => (await prepara(H.deTreinta(hs).flatMap((h) => lee(h.filas).ventas))).ventas.sort((x, y) => y.total - x.total), vs = await va([{ nombre: '', filas: A }, { nombre: '', filas: B }]);
+  assert.deepEqual(vs.map((v) => [v.total, L.saldo(v), L.nombrePago(v.pagos[0])]), [[10000, 4000, 'Efectivo $'], [800, 0, 'Efectivo $']]);
+  // Solo la hoja por venta: la misma venta conserva su identificador.
+  assert.equal((await va([{ nombre: '', filas: A }]))[0].id, vs[0].id);
+});
