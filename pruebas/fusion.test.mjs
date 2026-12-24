@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fusionar, firma, valido, paraNube } from '../app/fusion.js';
+import { fusionar, firma, valido, paraNube, existencias } from '../app/fusion.js';
 import * as L from '../app/logica.js';
 let n = 0; const ctx = (ahora) => ({ uid: () => `id${++n}`, ahora });
 const p = { id: 'a', negocio_id: 'n', nombre: 'A', detal: 1000, costo: 1, stock: 5, actualizado: 1 };
@@ -40,4 +40,25 @@ test('un producto eliminado no revive por una edición posterior', () => { asser
 test('el total de la fila no se toma como precio', () => {
   const r = L.productosDeTabla([['Producto', 'Cantidad', 'Venta total', 'Precio unitario'], ['Harina', '10', '50', '5']]); assert.equal(r.productos[0].detal, 500);
   for (const t of ['Precio', 'PVP', 'Detal', 'Precio al detal', 'Precio ($)', 'Venta', 'Precio de venta']) assert.equal(L.productosDeTabla([['Nombre', t], ['A', '5']])?.productos[0].detal, 500, t);
+});
+test('un pago cambiado al editar no vuelve desde otro equipo', () => {
+  const o = v(), e = L.editarVenta(o, { lineas: o.lineas, pagos: [{ metodo: 'zinli', monto: 2000 }], cliente_id: 'c', fecha: 5 }, [p], ctx(30)).venta, ab = L.abonar(o, { metodo: 'zinli', monto: 100 }, ctx(20));
+  const m = iguales('ventas', [o, e]); assert.deepEqual([m.pagos.length, L.saldo(m), m.fecha], [1, 0, 5]); assert.equal(iguales('ventas', [o, e, ab]).pagos.length, 2);
+  const x = iguales('ventas', [e, L.anularVenta(o, [p], ctx(40)).venta, o]); assert.equal(x.estado, 'anulada'); assert.equal(L.porDevolver(x), 2000);
+  const s2 = L.editarVenta(e, { lineas: e.lineas, pagos: [{ metodo: 'zelle', monto: 2000 }], cliente_id: 'c' }, [p], ctx(50)).venta; assert.equal(iguales('ventas', [o, e, s2]).pagos.length, 1);
+});
+test('dos correcciones a la vez: vale una entera, con sus pagos y existencias', () => {
+  const r = L.crearVenta({ negocio_id: 'n', numero: 1, lineas: [{ producto_id: 'a', cant: 1, modo: 'detal' }], pagos: [{ metodo: 'zelle', monto: 1000 }] }, [p], ctx(10)), o = r.venta, q = r.productos;
+  const dos = (cuando, cant = 2, m = 'zinli') => L.editarVenta(o, { lineas: [{ ...o.lineas[0], cant }], pagos: [{ metodo: m, monto: cant * 1000 }] }, q, ctx(cuando)), A = dos(30), B = dos(31, 3), stock = (v, ...ms) => existencias([{ cant: 5 }, ...r.movimientos, ...ms.flatMap((x) => x.movimientos)], () => v);
+  const m = iguales('ventas', [o, A.venta, B.venta]); assert.deepEqual([m.total, L.pagado(m), m.lineas[0].cant, stock(m, A, B)], [3000, 3000, 3, 2]);
+  const x = L.anularVenta(o, q, ctx(40)), z = iguales('ventas', [o, A.venta, x.venta]); assert.deepEqual([z.estado, stock(z, A, x)], ['anulada', 5]);
+  const C = L.editarVenta(m, { lineas: [{ ...m.lineas[0], cant: 1 }], pagos: [{ metodo: 'zelle', monto: 1000 }] }, [{ ...p, stock: 2 }], ctx(50)); const f = iguales('ventas', [A.venta, B.venta, C.venta, o]); assert.deepEqual([f.total, L.saldo(f), stock(f, A, B, C)], [1000, 0, 4]);
+  // Un abono desde un equipo atrasado se suma, pero no deshace la corrección aunque sea posterior.
+  const deuda = L.editarVenta(o, { lineas: o.lineas, pagos: [{ metodo: 'zelle', monto: 400 }], credito: true, cliente_id: 'c' }, q, ctx(60)).venta, viejo = { ...o, pagos: [...o.pagos, { id: 'ab', fecha: 70, tipo: 'abono', metodo: 'zinli', moneda: 'USD', monto: 100, usd: 100, tasa: null, ref: '' }], actualizado: 70 };
+  assert.equal(L.saldo(iguales('ventas', [o, deuda, viejo])), 500);
+});
+test('un abono que cambió la corrección descartada no se pierde', () => {
+  const o = v(), a = L.abonar(o, { metodo: 'zinli', monto: 500 }, ctx(20)), d = (x, mas) => ({ lineas: x.lineas, pagos: x.pagos, cliente_id: 'c', credito: true, ...mas });
+  const A = L.editarVenta(a, d(a, { pagos: [a.pagos[0], { ...a.pagos[1], monto: 400 }] }), [p], ctx(30)).venta, B = L.editarVenta(o, d(o, { descuento: 100 }), [p], ctx(31)).venta;
+  assert.equal(L.pagado(A), 900); for (const l of [[A, B], [o, A, B], [o, a, A, B]]) { const m = iguales('ventas', l); assert.deepEqual([m.total, L.pagado(m), m.pagos.length], [1900, 1000, 2]); }
 });

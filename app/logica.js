@@ -32,7 +32,9 @@ export function leerNumero(texto, { tasa = false } = {}) {
     const miles = !tasa && t.length - p - 1 === 3 && p > 0 && t.slice(0, p) !== '0';
     if (p >= 0 && !varias && !miles) dec = p;
   }
-  const limpio = (s) => s.replace(/[.,]/g, '');
+  const limpio = (s) => s.replace(/[.,]/g, ''), entera = dec < 0 ? t : t.slice(0, dec);
+  // «1..20» o «12,3,4» son un error al escribir, no miles.
+  if (/[.,]/.test(entera) && !/^\d{1,3}([.,]\d{3})+$/.test(entera)) return null;
   const n = Number(dec < 0 ? limpio(t) : `${limpio(t.slice(0, dec)) || 0}.${limpio(t.slice(dec + 1)) || 0}`);
   return Number.isFinite(n) ? n : null;
 }
@@ -136,6 +138,83 @@ export function abonar(venta, pago, ctx) {
   exigir(p.usd > 0, 'El monto es demasiado pequeño.');
   exigir(p.usd <= saldo(venta), `El abono supera la deuda de ${usd(saldo(venta))}.`);
   return { ...venta, pagos: [...venta.pagos, p], actualizado: ctx.ahora };
+}
+
+// Dólares de un pago al editar: si no se tocó, vale lo que ya valía aunque la tasa de hoy sea otra.
+const intacto = (x, o, cambiaTasa) => !!o && o.metodo === x.metodo && o.monto === x.monto && (o.moneda === 'USD' || o.tipo === 'abono' || !cambiaTasa);
+const viejo = (venta, x) => venta.pagos.find((p) => p.id === x.id);
+const tasaPago = (o, x, tasa) => (o?.tipo === 'abono' && o.moneda === 'VES' && metodo(x.metodo).moneda === 'VES' ? o.tasa : tasa);
+// Qué pagos siguen tal cual. Los cobros en Bs se redondearon juntos: si cambia uno, se recalculan todos.
+function intactos(venta, pagos, tasa) {
+  const r = pagos.map((x) => intacto(x, viejo(venta, x), tasa !== venta.tasa)), enBs = (o) => o?.tipo === 'cobro' && o.moneda === 'VES';
+  if (venta.pagos.every((o) => !enBs(o) || pagos.some((x, i) => x.id === o.id && r[i]))) return r;
+  return r.map((si, i) => si && !enBs(viejo(venta, pagos[i])));
+}
+// Como en usdDePagos, los Bs de una misma tasa se convierten acumulados.
+export function usdEditados(venta, pagos, tasa) {
+  const van = new Map(), igual = intactos(venta, pagos, tasa);
+  return pagos.map((x, i) => {
+    const o = viejo(venta, x); if (igual[i]) return o.usd; if (metodo(x.metodo).moneda === 'USD') return x.monto || 0;
+    const t = tasaPago(o, x, tasa); if (!t) return 0;
+    const [bs, us] = van.get(t) || [0, 0], hasta = bsAUsd(bs + (x.monto || 0), t); van.set(t, [bs + (x.monto || 0), hasta]); return hasta - us;
+  });
+}
+// Monto que debe tener el pago `p` para que todos juntos sumen `total`.
+export function montoEditado(venta, pagos, p, total, tasa) {
+  const sin = pagos.map((x) => (x === p ? { ...p, monto: null } : x)), us = usdEditados(venta, sin, tasa), falta = total - us.reduce((s, x) => s + x, 0);
+  if (metodo(p.metodo).moneda === 'USD') return Math.max(0, falta); const t = tasaPago(viejo(venta, p), p, tasa); if (!t) return 0;
+  const igual = intactos(venta, sin, tasa), junto = sin.map((x, i) => i).filter((i) => !igual[i] && metodo(sin[i].metodo).moneda === 'VES' && tasaPago(viejo(venta, sin[i]), sin[i], tasa) === t);
+  return Math.max(0, usdABs(junto.reduce((s, i) => s + us[i], 0) + falta, t) - junto.reduce((s, i) => s + (sin[i].monto || 0), 0));
+}
+
+// Corrige una venta ya hecha: fecha, productos, precios, descuento, tasa, pagos y cliente. Las existencias se mueven solo por
+// la diferencia. Un pago cambiado se sustituye por otro y el viejo queda en `quitados`: no vuelve al combinar equipos, salvo que esta corrección no sea la que vale.
+// `edicion` identifica esta corrección: si dos equipos corrigen a la vez vale una sola, con sus pagos y sus movimientos (ver fusion.js).
+export function editarVenta(venta, datos, productos, ctx) {
+  exigir(venta.estado === 'vigente', 'Una venta anulada no se puede editar.');
+  const { lineas, descuento = 0, pagos = [], vuelto_por, cliente_id = null, credito = false, tasa = null, fecha = venta.fecha, anotada = venta.anotada } = datos;
+  exigir(Number.isInteger(fecha) && fecha <= ctx.ahora, 'La fecha de la venta no puede ser futura.');
+  exigir(lineas.length, 'Deja al menos un producto. Si la venta no existió, anúlala.');
+  const detalle = lineas.map((l) => {
+    const o = venta.lineas.find((y) => y.id === l.id), p = o ? null : productos.find((y) => y.id === l.producto_id);
+    exigir(o || (p && !p.baja && p.negocio_id === venta.negocio_id), 'Uno de los productos ya no existe.');
+    exigir(Number.isInteger(l.cant) && l.cant > 0, `Revisa la cantidad de ${(o || p).nombre}.`);
+    exigir(Number.isInteger(l.precio) && l.precio >= 0, `Revisa el precio de ${(o || p).nombre}.`);
+    return o ? { ...o, cant: l.cant, precio: l.precio } : { id: ctx.uid(), producto_id: venta.importada ? null : p.id, ...(venta.importada && { prod: p.id }), nombre: p.nombre, cant: l.cant, modo: 'detal', precio: l.precio, costo: p.costo ?? null };
+  });
+  const { subtotal, total } = totalDe(detalle, descuento);
+  exigir(Number.isInteger(descuento) && descuento >= 0, 'Revisa el descuento.');
+  exigir(total >= 0, 'El descuento es mayor que la venta.');
+
+  // Una venta importada nunca salió de este inventario: corregirla tampoco lo toca.
+  const salen = new Map(); if (!venta.importada) for (const [ls, k] of [[venta.lineas, -1], [detalle, 1]]) for (const l of ls) salen.set(l.producto_id, (salen.get(l.producto_id) || 0) + k * l.cant);
+  const edicion = ctx.uid(), cambiados = [], movimientos = [];
+  for (const [id, mas] of salen) {
+    const p = mas && productos.find((x) => x.id === id); if (!mas || (!p && mas < 0)) continue;
+    exigir(p && (mas < 0 || !p.baja), 'Uno de los productos ya no existe.');
+    exigir(mas < 0 || p.stock >= mas, `Solo quedan ${p.stock} de ${p.nombre}.`);
+    cambiados.push({ ...p, stock: p.stock - mas }); movimientos.push({ ...mover(venta.negocio_id, id, -mas, 'corrección', venta.id, ctx), ed: edicion });
+  }
+
+  const mueve = fecha !== venta.fecha, cambiaTasa = tasa !== venta.tasa, dia = (o) => (!o ? fecha : o.tipo === 'abono' ? Math.max(o.fecha, fecha) : mueve ? fecha : o.fecha);
+  const otro = (o, f) => (o.fecha === f ? o : { ...o, id: ctx.uid(), fecha: f, ed: edicion }), us = usdEditados(venta, pagos, tasa), igual = intactos(venta, pagos, tasa);
+  const nuevos = pagos.map((x, i) => {
+    const o = viejo(venta, x); if (igual[i]) return otro(o, dia(o));
+    return { ...crearPago({ metodo: x.metodo, monto: x.monto, tipo: o?.tipo || 'cobro', tasa: tasaPago(o, x, tasa), ref: x.metodo === 'otro' ? o?.ref || '' : '' }, { ...ctx, ahora: dia(o) }), usd: us[i], ed: edicion };
+  });
+  const sobra = nuevos.reduce((s, p) => s + p.usd, 0) - total;
+  if (sobra < 0) {
+    exigir(credito, `Faltan ${usd(-sobra)} por cobrar.`);
+    exigir(cliente_id, 'Para dejar un saldo pendiente, elige el cliente.');
+  }
+  if (sobra > 0) {
+    const m = metodo(vuelto_por), o = venta.pagos.find((p) => p.tipo === 'vuelto'); exigir(m, 'Indica cómo das el vuelto.');
+    if (o && o.usd === -sobra && o.metodo === m.id && (m.moneda === 'USD' || !cambiaTasa)) nuevos.push(otro(o, dia(o)));
+    else { exigir(m.moneda === 'USD' || tasa > 0, 'Escribe la tasa de ese día para dar vuelto en bolívares.'); nuevos.push({ id: ctx.uid(), fecha, tipo: 'vuelto', metodo: m.id, moneda: m.moneda, monto: -(m.moneda === 'VES' ? usdABs(sobra, tasa) : sobra), tasa, usd: -sobra, ref: '', ed: edicion }); }
+  }
+  const quedan = new Set(nuevos.map((p) => p.id)), quitados = [...(venta.quitados || []), ...venta.pagos.filter((p) => !p.ed && !quedan.has(p.id)).map((p) => ({ ed: edicion, p }))];
+  const { anotada: _, ...resto } = venta, ahora = Math.max(ctx.ahora, (venta.actualizado || 0) + 1);
+  return { venta: { ...resto, fecha, ...(anotada && { anotada }), editada: Math.max(ctx.ahora, (venta.editada || 0) + 1), edicion, ediciones: [...(venta.ediciones || []), edicion], base: [...quedan], toca: [...new Set([...(venta.toca || []), ...movimientos.map((m) => m.producto_id)])], actualizado: ahora, cliente_id, tasa, lineas: detalle, subtotal, descuento, total, pagos: nuevos, ...(quitados.length && { quitados }) }, productos: cambiados, movimientos };
 }
 
 // Anular no borra: devuelve la existencia y registra la salida del dinero cobrado.

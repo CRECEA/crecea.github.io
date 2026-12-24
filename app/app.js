@@ -45,7 +45,7 @@ function descargar(nombre, contenido, tipo) {
 }
 
 /* ---------- estado ---------- */
-const S = { actual: localStorage.crecea_negocio, negocios: [], negocio: null, productos: [], clientes: [], ventas: [], modo: 'detal', carro: new Map(), abierto: false, tab: 'resumen', periodo: '7', est: 'semana', ref: Date.now(), barra: null, cuenta: null, nube: '', faltan: 0, buscando: false, acceso: 'crear', busca: '', filtro: 'todos', tope: 60 };
+const S = { actual: localStorage.crecea_negocio, negocios: [], negocio: null, productos: [], clientes: [], ventas: [], modo: 'detal', carro: new Map(), abierto: false, tab: 'ventas', ver: null, est: 'semana', ref: Date.now(), barra: null, cuenta: null, nube: '', faltan: 0, buscando: false, acceso: 'crear', busca: '', filtro: 'todos', tope: 60 };
 const VISTAS = ['inicio', 'vender', 'inventario', 'ventas', 'ajustes'];
 const vista = () => (VISTAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio');
 const verCostos = () => !S.negocio.clave || S.abierto;
@@ -140,6 +140,7 @@ function pintar(animar) {
   m.className = v === 'vender' && S.carro.size ? 'con-carro' : '';
   m.innerHTML = h`${S.negocio.demo && h`<div class="nota-ojo"><span>Estás viendo una tienda de ejemplo.</span><button class="txt" data-a="salir-demo">Empezar con mi negocio</button></div>`}${{ inicio, vender, inventario, ventas, ajustes }[v]()}`;
   if (nueva) entrada(m);
+  centraDia();
 }
 
 /* ---------- movimiento ---------- */
@@ -329,7 +330,7 @@ const repintarPronto = () => { relojPinta ??= setTimeout(async () => { relojPint
 async function repintar() {
   if (dlg.open) { if (!pendiente) { pendiente = true; dlg.addEventListener('close', () => { pendiente = false; repintar(); }, { once: true }); } return; }
   const habia = S.negocio?.id; await cargar();
-  if (S.negocio && habia === S.negocio.id && $('#main')?.contains(document.activeElement) && document.activeElement.matches('input')) { if ($('#lista')) $('#lista').innerHTML = listaDe(); return; }
+  if (S.negocio && habia === S.negocio.id && $('#main')?.contains(document.activeElement) && document.activeElement.matches('input')) { if ($('#lista')) { $('#lista').innerHTML = listaDe(); centraDia(); } return; }
   if (!S.negocio && $('#alta')) return;
   pintar();
 }
@@ -398,11 +399,11 @@ function pintarVenta(id) {
 
 const diaLargo = (t) => conF(t, { weekday: 'long', day: 'numeric', month: 'long', ...(new Date(t).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
 // La fecha elegida se mantiene para anotar varias ventas seguidas, hasta tocar «Volver a hoy».
-function dialogoDia(despues) {
-  const hace = (n) => ymd(inicioDia(undefined, -n));
+function dialogoDia(despues, propuesto) {
+  const hace = (n) => ymd(inicioDia(undefined, -n)), igual = S.dia && (!propuesto || ymd(S.dia.fecha) === propuesto);
   dialogo({
     titulo: 'Venta de otro día', cuerpo: h`<p class="gris">Se cuenta en el día que elijas y descuenta tu inventario.</p><div class="fila"><button type="button" class="b" data-dia="${hace(1)}">Ayer</button><button type="button" class="b" data-dia="${hace(2)}">Anteayer</button>${S.dia && h`<button type="button" class="b" id="d-hoy">Hoy</button>`}</div>
-      ${campo('dia', 'Día de la venta', S.dia ? ymd(S.dia.fecha) : hace(1), { tipo: 'date', extra: h`max="${hace(1)}" min="2000-01-01" required` })}${campo('tasa', 'Tasa de ese día', S.dia?.tasa ? L.verTasa(S.dia.tasa) : '', { modo: 'decimal', nota: 'Solo hace falta si te pagaron en bolívares.' })}<button type="button" class="b" id="t-of">Traer la tasa oficial de ese día</button><p class="gris" id="t-res" role="status">Necesita internet. La consulta DolarApi, un servicio externo.</p>`,
+      ${campo('dia', 'Día de la venta', propuesto || (S.dia ? ymd(S.dia.fecha) : hace(1)), { tipo: 'date', extra: h`max="${hace(1)}" min="2000-01-01" required` })}${campo('tasa', 'Tasa de ese día', igual && S.dia.tasa ? L.verTasa(S.dia.tasa) : '', { modo: 'decimal', nota: 'Solo hace falta si te pagaron en bolívares.' })}<button type="button" class="b" id="t-of">Traer la tasa oficial de ese día</button><p class="gris" id="t-res" role="status">Necesita internet. La consulta DolarApi, un servicio externo.</p>`,
     pie: h`<button class="b p" style="flex:1">Continuar</button>`,
     alPintar: (f) => {
       const { dia, tasa: ta } = f.elements; let turno = 0;
@@ -688,9 +689,9 @@ const deshacerLote = (id) => { const vs = S.ventas.filter((v) => v.importada?.lo
 
 /* ventas y clientes */
 function ventas() {
-  return h`<div class="cab"><h1>Ventas</h1><div class="fila"><button class="b" data-a="historial">Importar ventas</button><button class="b" data-a="exportar">Descargar para Excel</button></div></div><div class="barra"><div class="seg" role="group" aria-label="Ver">${[['resumen', 'Resumen'], ['ventas', 'Ventas'], ['cobrar', 'Por cobrar'], ['clientes', 'Clientes']].map(([k, n]) => h`<button data-a="tab" data-id="${k}" aria-pressed="${S.tab === k}">${n}</button>`)}</div>
-  ${S.tab === 'ventas' && h`<select data-periodo aria-label="Período" style="width:auto">${[['1', 'Hoy'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30 días'], ['0', 'Todas']].map(([k, n]) => h`<option value="${k}" ${S.periodo === k && 'selected'}>${n}</option>`)}</select>${buscador('Buscar por cliente, cédula o producto')}`}</div>
-  ${S.tab === 'resumen' ? pantallaResumen() : h`<section class="pan" id="lista">${{ ventas: listaVentas, cobrar: listaCobrar, clientes: listaClientes }[S.tab]()}</section>`}`;
+  return h`<div class="cab"><h1>Ventas</h1><div class="fila"><button class="b" data-a="historial">Importar ventas</button><button class="b" data-a="exportar">Descargar para Excel</button></div></div><div class="barra"><div class="seg" role="group" aria-label="Ver">${[['ventas', 'Por día'], ['resumen', 'Resumen'], ['cobrar', 'Por cobrar'], ['clientes', 'Clientes']].map(([k, n]) => h`<button data-a="tab" data-id="${k}" aria-pressed="${S.tab === k}">${n}</button>`)}</div>
+  ${S.tab === 'ventas' && buscador('Buscar por cliente, cédula o producto')}</div>
+  ${S.tab === 'resumen' ? pantallaResumen() : S.tab === 'ventas' ? h`<div id="lista">${listaVentas()}</div>` : h`<section class="pan" id="lista">${{ cobrar: listaCobrar, clientes: listaClientes }[S.tab]()}</section>`}`;
 }
 const ESTS = [['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año'], ['todo', 'Todo']];
 const mayus = (t) => t[0].toUpperCase() + t.slice(1), conF = (t, o) => new Date(t).toLocaleDateString('es-VE', o).replace('.', '');
@@ -709,19 +710,36 @@ function pantallaResumen() {
   <section class="pan"><header><h2>Lo más vendido</h2></header>${e.productos.length ? e.productos.slice(0, 5).map(linTop) : h`<p class="nada">Aparecerá cuando registres ventas.</p>`}</section></div></div>`;
 }
 const etVenta = (v) => (L.porDevolver(v) > 0 ? h`<span class="et ojo">Por devolver ${L.usd(L.porDevolver(v))}</span>` : v.estado === 'anulada' ? h`<span class="et malo">Anulada</span>` : L.saldo(v) > 0 ? h`<span class="et ojo">Debe ${L.usd(L.saldo(v))}</span>` : h`<span class="et ok">Pagada</span>`);
-const ventasPeriodo = () => (S.periodo === '0' ? S.ventas : S.ventas.filter((v) => v.fecha >= inicioDia(undefined, 1 - S.periodo)));
 const nVenta = (v) => (v.importada ? `Importada${v.importada.ref ? ` · n.º ${v.importada.ref}` : ''}` : `N.º ${v.numero}`);
 const linea = (l) => (l.varios ? l.nombre : `${l.cant} ${l.nombre}`);
-// Se busca en todas las ventas, no solo en el período: un cliente puede volver meses después por su nota.
+// Se busca en todas las ventas, no solo en el día abierto: un cliente puede volver meses después por su nota.
 function ventasBuscadas() {
-  const q = plano(S.busca).split(/\s+/).filter(Boolean); if (!q.length) return ventasPeriodo();
+  const q = plano(S.busca).split(/\s+/).filter(Boolean);
   const cs = new Map(S.clientes.map((c) => [c.id, `${c.nombre} ${c.cedula || ''} ${(c.cedula || '').replace(/[.-]/g, '')} ${c.telefono}`]));
   return S.ventas.filter((v) => { const n = v.nota, t = plano(`${nVenta(v)} ${cs.get(v.cliente_id) || ''} ${n ? `${n.cliente} ${n.cedula || ''} ${(n.cedula || '').replace(/[.-]/g, '')} ${String(n.numero).padStart(5, '0')}` : ''} ${v.lineas.map((l) => l.nombre).join(' ')} ${fecha(v.fecha)}`); return q.every((x) => t.includes(x)); });
 }
 const nombreDia = (k) => { const c = k === inicioDia() ? 'Hoy' : k === inicioDia(undefined, -1) ? 'Ayer' : ''; return c ? `${c}, ${conF(k, { day: 'numeric', month: 'long' })}` : mayus(diaLargo(k)); };
+// El día abierto en Ventas: `S.ver` vacío es hoy, y así pasa solo al día siguiente.
+const diaVer = () => S.ver ?? inicioDia();
+const centraDia = () => { const e = $('.tira [aria-pressed=true]'); if (e) e.parentNode.scrollLeft = e.offsetLeft - (e.parentNode.clientWidth - e.offsetWidth) / 2; };
+function verDia(k) { S.ver = k >= inicioDia() ? null : k; S.busca = ''; pintar(); $('.tira [aria-pressed=true]')?.focus({ preventScroll: true }); }
+function unDia() {
+  const a = diaVer(), hoy = inicioDia(), de = (n) => inicioDia(new Date(a), n), b = de(1), vs = S.ventas.filter((v) => v.fecha >= a && v.fecha < b), r = L.resumen(S.ventas, a, b), ms = Object.entries(r.metodos).filter(([, x]) => x.usd || x.monto).sort((x, y) => y[1].usd - x[1].usd);
+  const dias = []; for (let i = -14; i <= 14 && de(i) <= hoy; i++) dias.push(de(i));
+  return h`<div class="dia-sel"><div class="tira" role="group" aria-label="Día">${dias.map((k) => h`<button data-a="ver-dia" data-id="${k}" aria-pressed="${k === a}"><small>${k === hoy ? 'hoy' : conF(k, { weekday: 'short' })}</small>${conF(k, { day: 'numeric', month: 'short' })}</button>`)}</div><label class="cal" title="Elegir un día"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16V20H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5"/></svg><input type="date" data-calendario value="${ymd(a)}" max="${ymd(hoy)}" min="2000-01-01" aria-label="Elegir un día en el calendario"></label></div>
+  <section class="pan bal"><h2>${nombreDia(a)}${new Date(a).getFullYear() !== new Date().getFullYear() && !nombreDia(a).includes(String(new Date(a).getFullYear())) && ` de ${new Date(a).getFullYear()}`}</h2><p class="gran">${L.usd(r.vendido)}</p><p class="gris">Vendido en ${plural(r.ventas, 'venta', 'ventas')}</p>
+    <div class="bal-2"><div><span>Ganancia</span>${verCostos() ? h`<b>${L.usd(r.ganancia)}</b>${r.sinCosto > 0 && h`<small>${plural(r.sinCosto, 'venta', 'ventas')} sin costo</small>`}` : h`<button class="txt" data-a="desbloquear">Ver con clave</button>`}</div><div><span>Cobrado</span><b>${L.usd(r.cobrado)}</b></div></div>
+    ${ms.length > 0 && h`<div>${ms.map(([m, x]) => h`<div class="lin"><span>${L.metodo(m)?.nombre || m}</span><span>${L.importe(x.monto, L.metodo(m)?.moneda)}${L.metodo(m)?.moneda === 'VES' && h`<small>${L.usd(x.usd)}</small>`}</span></div>`)}</div>`}</section>
+  <div class="mv-cab"><h2>Ventas del día <small>${vs.length}</small></h2><button class="b p" data-a="vender-dia">Añadir venta</button></div>
+  ${vs.length ? h`<div class="mvs">${vs.map((v) => { const l = v.lineas[0]; return h`<button class="mv" data-a="ver-venta" data-id="${v.id}">${foto({ id: l.producto_id || l.prod, nombre: l.nombre })}<span><b>${v.lineas.map(linea).join(', ').slice(0, 90)}</b><small>${[[...new Set(v.pagos.filter((p) => p.tipo === 'cobro' || p.tipo === 'abono').map(L.nombrePago))].join(' y ') || 'Sin cobrar', cliente(v.cliente_id)?.nombre, !v.anotada && hora(v.fecha)].filter(Boolean).join(' · ')}</small></span><span class="n"><b>${L.usd(v.total)}</b>${etVenta(v)}</span></button>`; })}</div>` : h`<p class="nada">No hay ventas este día.</p>`}`;
+}
 function listaVentas() {
+  if (!S.busca.trim()) return unDia();
+  return h`<section class="pan">${encontradas()}</section>`;
+}
+function encontradas() {
   const vs = ventasBuscadas();
-  if (!vs.length) return h`<p class="nada">${S.busca.trim() ? `No hay ventas con «${S.busca}».` : 'No hay ventas en este período.'}</p>`;
+  if (!vs.length) return h`<p class="nada">No hay ventas con «${S.busca}».</p>`;
   // Un bloque por día. Los días salen siempre completos: «Ver más» no parte ninguno.
   const dias = new Map(); for (const v of vs) { const k = inicioDia(new Date(v.fecha)); if (!dias.has(k)) dias.set(k, []); dias.get(k).push(v); }
   let van = 0; const ver = [...dias].filter(([, l]) => { const si = van < S.tope; if (si) van += l.length; return si; });
@@ -741,7 +759,69 @@ function verVenta(id, recien) {
     cuerpo: h`${recien && h`<svg class="hecho" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32"/><path d="M19 33.5 28.5 43 46 23"/></svg>`}<div class="fila"><span class="gris">${cuando(v)}${c && ` · ${c.nombre}`}${c?.cedula && ` · ${L.verCedula(c.cedula)}`}${v.importada?.ref && ` · n.º ${v.importada.ref}`}</span>${etVenta(v)}</div><div class="res">${v.lineas.map((l) => h`<div class="suma"><span>${l.varios ? l.nombre : `${l.cant} × ${l.nombre}`}</span><span>${L.usd(l.cant * l.precio)}</span></div>`)}${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${v.tasa && h`<p class="gris n">${L.bs(L.usdABs(v.total, v.tasa))} a ${L.verTasa(v.tasa)}</p>`}</div>
       ${v.pagos.length > 0 && h`<div>${v.pagos.map((p) => h`<div class="lin"><span>${{ cobro: '', abono: 'Abono · ', vuelto: 'Vuelto · ', devolucion: 'Devuelto · ' }[p.tipo]}${L.nombrePago(p)}<small>${fecha(p.fecha)}</small></span><span>${L.importe(p.monto, p.moneda)}${p.moneda === 'VES' && h`<small>${L.usd(p.usd)}</small>`}</span></div>`)}</div>`}
       ${verCostos() && v.estado === 'vigente' && !recien && !(v.importada && v.lineas.some((l) => l.costo === null)) && h`<p class="gris">Ganancia: ${L.usd(L.resumen([v], v.fecha, v.fecha + 1).ganancia)}${v.lineas.some((l) => l.costo === null) && ' (hay productos sin costo)'}</p>`}`,
-    pie: v.estado === 'anulada' ? L.porDevolver(v) > 0 && h`<button type="button" class="b p" data-a="devolver" data-id="${v.id}">Ya devolví ${L.usd(L.porDevolver(v))}</button>` : h`${!recien && h`<button type="button" class="b rojo" data-a="anular" data-id="${v.id}">Anular</button>`}${debe > 0 && h`<button type="button" class="b" data-a="abonar" data-id="${v.id}">Registrar abono</button>`}<button type="button" class="b" data-a="nota" data-id="${v.id}">Nota de entrega</button>${recien && h`<button type="button" class="b p" data-a="cerrar">Listo</button>`}`,
+    pie: v.estado === 'anulada' ? L.porDevolver(v) > 0 && h`<button type="button" class="b p" data-a="devolver" data-id="${v.id}">Ya devolví ${L.usd(L.porDevolver(v))}</button>` : h`${!recien && h`<button type="button" class="b rojo" data-a="anular" data-id="${v.id}">Anular</button>`}<button type="button" class="b" data-a="editar-venta" data-id="${v.id}">Editar</button>${debe > 0 && h`<button type="button" class="b" data-a="abonar" data-id="${v.id}">Registrar abono</button>`}<button type="button" class="b" data-a="nota" data-id="${v.id}">Nota de entrega</button>${recien && h`<button type="button" class="b p" data-a="cerrar">Listo</button>`}`,
+  });
+}
+// Corregir una venta de cualquier día. Las reglas de dinero y existencias están en L.editarVenta.
+function editarVenta(id) {
+  const v = S.ventas.find((x) => x.id === id), c = cliente(v.cliente_id), cedula0 = c?.cedula || v.nota?.cedula || '', nombre0 = c?.nombre || v.nota?.cliente || '', hoy = ymd(Date.now()), debia = L.saldo(v) > 0;
+  const E = { lineas: v.lineas.map((l) => ({ ...l })), pagos: v.pagos.filter((p) => p.tipo === 'cobro' || p.tipo === 'abono').map((p) => ({ ...p })), desc: v.descuento, tasa: v.tasa }, vuelto0 = v.pagos.find((p) => p.tipo === 'vuelto');
+  const usados = new Set([...E.pagos, ...(vuelto0 ? [vuelto0] : [])].map((p) => p.metodo)), ms = [...L.METODOS.filter((m) => S.negocio.metodos.includes(m.id) || usados.has(m.id)), ...(usados.has('otro') ? [{ id: 'otro', nombre: L.nombrePago(E.pagos.find((p) => p.metodo === 'otro')), moneda: 'USD' }] : [])], ves = (m) => L.metodo(m).moneda === 'VES';
+  const total = () => L.totalDe(E.lineas, E.desc).total, falta = () => total() - L.usdEditados(v, E.pagos, E.tasa).reduce((s, x) => s + x, 0);
+  // Si la venta estaba pagada justa, el último pago que nadie ha escrito a mano sigue al total.
+  const completar = (p) => { p.monto = L.montoEditado(v, E.pagos, p, total(), E.tasa); }, sigue = !debia && !vuelto0;
+  dialogo({
+    titulo: v.importada ? 'Editar venta importada' : `Editar venta n.º ${v.numero}`,
+    cuerpo: h`<div class="campos">${campo('fecha', 'Día', ymd(v.fecha), { tipo: 'date', extra: h`max="${hoy}" min="2000-01-01" required` })}${campo('tasa', 'Tasa de ese día', v.tasa ? L.verTasa(v.tasa) : '', { modo: 'decimal', nota: 'Bolívares por dólar' })}</div>
+      <div><h3>Productos</h3><div id="e-lineas"></div><label class="c">Añadir un producto<input id="e-mas" list="e-prods" autocomplete="off" placeholder="Escribe su nombre"><datalist id="e-prods">${S.productos.map((p) => h`<option value="${p.nombre}">`)}</datalist></label>${v.importada && h`<p class="gris">Esta venta vino de otra app: corregirla no cambia tu inventario.</p>`}</div>
+      <div><h3>Pagos</h3><div id="e-pagos"></div><button type="button" class="txt" id="e-otro">Añadir otro pago</button></div>
+      <div class="campos"><label class="c">Nombre y apellido<input name="cliente" list="clientes" autocomplete="off" maxlength="120" placeholder="Opcional" value="${nombre0}"><datalist id="clientes">${S.clientes.map((x) => h`<option value="${x.nombre}">`)}</datalist></label>${campo('cedula', 'Cédula', cedula0, { extra: h`maxlength="30" placeholder="Opcional"` })}${campo('desc', 'Descuento en $', v.descuento ? L.paraCampo(v.descuento) : '', { modo: 'decimal' })}</div>
+      <div class="res" aria-live="polite" id="e-res"></div><label class="c" id="e-vuelto">El vuelto lo doy en<select name="vuelto">${ms.filter((m) => m.id !== 'otro').map((m) => h`<option value="${m.id}" ${m.id === vuelto0?.metodo && 'selected'}>${m.nombre}</option>`)}</select></label>
+      ${(S.negocio.credito || debia) && h`<label class="chk" id="e-cred"><input type="checkbox" name="credito" ${debia && 'checked'}>Dejar pendiente lo que falte</label>`}`,
+    pie: h`<button type="button" class="b" data-a="ver-venta" data-id="${id}">Cancelar</button><button class="b p">Guardar cambios</button>`,
+    alPintar: (f) => {
+      const resumen = () => {
+        const x = falta(), sinT = !E.tasa && E.pagos.some((p) => ves(p.metodo));
+        $('#e-res').innerHTML = h`<div class="suma tot"><span>Total</span><span>${L.usd(total())}</span></div>${sinT ? h`<p>Escribe la tasa de ese día para cobrar en bolívares.</p>` : x > 0 ? h`<div class="suma"><b>${f.elements.credito?.checked ? 'Queda debiendo' : 'Falta'}</b><b>${L.usd(x)}</b></div>` : x < 0 ? h`<div class="suma"><b>Vuelto</b><b>${L.usd(-x)}</b></div>` : ''}`;
+        $('#e-vuelto').hidden = x >= 0 || sinT;
+      };
+      const lineas = () => { $('#e-lineas').innerHTML = h`${E.lineas.map((l, i) => h`<div class="ed-l"><b>${l.nombre}</b><label class="c">Cantidad<input data-l="cant" data-i="${i}" inputmode="numeric" autocomplete="off" value="${l.cant ?? ''}"></label><label class="c">Precio $<input data-l="precio" data-i="${i}" inputmode="decimal" autocomplete="off" value="${l.precio == null ? '' : L.paraCampo(l.precio)}"></label><button type="button" data-fuera="${i}" aria-label="Quitar ${l.nombre}">×</button></div>`)}`; };
+      const pagos = () => { $('#e-pagos').innerHTML = h`${E.pagos.map((p, i) => h`<div class="pago"><label class="c"><span class="${i && 'sr'}">Pagó con</span><select data-i="${i}">${ms.map((m) => h`<option value="${m.id}" ${m.id === p.metodo && 'selected'}>${m.nombre}</option>`)}</select></label><label class="c"><span class="${i && 'sr'}">${ves(p.metodo) ? 'Monto Bs' : 'Monto $'}</span><input data-i="${i}" inputmode="decimal" autocomplete="off" value="${p.monto === null ? '' : L.paraCampo(p.monto)}"></label><button type="button" data-quitar="${i}" aria-label="Quitar este pago">×</button></div>`)}`; };
+      const ajustar = () => { const p = sigue && E.pagos.findLast((x) => !x.tocado && x.tipo !== 'abono'); if (p && falta()) { completar(p); pagos(); } resumen(); };
+      $('#e-lineas').oninput = ({ target: t }) => { const l = E.lineas[t.dataset.i]; l[t.dataset.l] = t.dataset.l === 'cant' ? L.leerEntero(t.value) : L.leerDinero(t.value); ajustar(); };
+      $('#e-lineas').onclick = (e) => { const i = e.target.dataset.fuera; if (i) { E.lineas.splice(i, 1); lineas(); ajustar(); } };
+      const mas = () => { const q = plano($('#e-mas').value).trim(), p = q && S.productos.find((x) => plano(x.nombre).trim() === q); if (!p) return; const ya = E.lineas.find((l) => l.producto_id === p.id || (v.importada && l.prod === p.id)); if (ya && !ya.varios) ya.cant = (ya.cant || 0) + 1; else E.lineas.push({ producto_id: p.id, nombre: p.nombre, cant: 1, precio: p.detal }); $('#e-mas').value = ''; lineas(); ajustar(); };
+      // «Cable» puede ser el comienzo de «Cable USB»: al escribir solo se añade si ningún otro empieza igual.
+      $('#e-mas').oninput = (e) => { const q = plano(e.target.value).trim(); if (e.inputType === 'insertReplacementText' || !e.inputType || S.productos.filter((x) => plano(x.nombre).startsWith(q)).length === 1) mas(); };
+      $('#e-mas').onchange = mas; $('#e-mas').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); mas(); } };
+      $('#e-pagos').onchange = ({ target: t }) => { if (t.tagName !== 'SELECT') return; const p = E.pagos[t.dataset.i], vale = total() - falta(); p.metodo = t.value; p.monto = L.montoEditado(v, E.pagos, p, vale, E.tasa); pagos(); resumen(); };
+      $('#e-pagos').oninput = ({ target: t }) => { if (t.tagName !== 'INPUT') return; const p = E.pagos[t.dataset.i]; p.monto = L.leerDinero(t.value); p.tocado = true; resumen(); };
+      $('#e-pagos').onclick = (e) => { const i = e.target.dataset.quitar; if (i) { E.pagos.splice(i, 1); pagos(); resumen(); } };
+      $('#e-otro').onclick = () => { const p = { metodo: ms.find((m) => !E.pagos.some((x) => x.metodo === m.id) && m.id !== 'otro')?.id || ms[0].id, monto: 0 }; E.pagos.push(p); completar(p); pagos(); resumen(); };
+      f.elements.desc.oninput = (e) => { E.desc = e.target.value.trim() ? L.leerDinero(e.target.value) ?? 0 : 0; ajustar(); };
+      // Con otra tasa, los bolívares que ya entraron valen distinto: se conserva el monto y se ve lo que falta o sobra.
+      f.elements.tasa.oninput = (e) => { E.tasa = e.target.value.trim() ? L.leerTasa(e.target.value) : null; for (const p of E.pagos) if (ves(p.metodo) && !p.monto) completar(p); pagos(); resumen(); };
+      if (f.elements.credito) f.elements.credito.onchange = resumen;
+      usaCliente(f, 'cliente'); lineas(); pagos(); resumen();
+    },
+    alEnviar: async (d) => {
+      if (d.desc.trim() && L.leerDinero(d.desc) === null) error('Revisa el descuento.');
+      if (d.tasa.trim() && !(E.tasa >= 10000)) error('Escribe una tasa válida.');
+      // Un monto mal escrito no puede borrar un pago: para quitarlo está su botón.
+      if (E.pagos.some((p) => p.monto === null || (p.id && !p.monto))) error('Revisa el monto de cada pago. Para quitar uno, toca ×.');
+      if (!d.fecha || d.fecha > hoy || d.fecha < '2000-01-01') error('Elige un día que no sea futuro.');
+      const [a, m, n] = d.fecha.split('-').map(Number), cambia = d.fecha !== ymd(v.fecha);
+      await guardar(async (t) => {
+        const k = ctx(), x = await t.dame('ventas', id); if (JSON.stringify(x) !== JSON.stringify(v)) error('Esta venta cambió en otro equipo. Cierra y vuelve a abrirla.');
+        const otra = d.cliente.trim() !== nombre0 || L.leerCedula(d.cedula) !== cedula0, cl = otra ? await ponCliente(t, d.cliente, d.cedula, k) : null;
+        const ids = new Set([...x.lineas, ...E.lineas].map((l) => l.producto_id).filter(Boolean)), ps = (await Promise.all([...ids].map((i) => t.dame('productos', i)))).filter(Boolean);
+        const r = L.editarVenta(x, { lineas: E.lineas, descuento: E.desc, tasa: E.tasa, pagos: E.pagos.filter((p) => p.monto > 0), vuelto_por: d.vuelto, credito: !!d.credito, cliente_id: otra ? cl?.id || null : x.cliente_id, ...(cambia && (d.fecha === hoy ? { fecha: k.ahora, anotada: null } : { fecha: new Date(a, m - 1, n, 12).getTime(), anotada: k.ahora })) }, ps, k);
+        if (otra && x.nota) r.venta.nota = { ...x.nota, cliente: d.cliente.trim() || (d.cedula.trim() && cl?.nombre) || '', cedula: L.leerCedula(d.cedula), editada: k.ahora };
+        t.pon('ventas', r.venta); t.ponLocal('productos', ...r.productos); t.pon('movimientos', ...r.movimientos);
+      });
+      if (cambia && vista() === 'ventas') verDia(new Date(a, m - 1, n).getTime());
+      verVenta(id); avisar('Venta actualizada');
+    },
   });
 }
 function abonar(id) {
@@ -808,10 +888,10 @@ async function nota(id) {
     t.pon('ventas', y); t.ponLocal('negocios', { ...n, sigNota: n.sigNota + 1 }); return y;
   });
   const { nota: o } = v, num = String(o.numero).padStart(5, '0'), f = o.negocio.fiscal, debe = L.saldo(v), cl = cliente(v.cliente_id), tel = !o.cliente || mismaPersona(cl?.nombre, o.cliente) ? L.telefonoWa(cl?.telefono) : '', enl = L.enlaceNegocio(o.negocio);
-  const texto = [`*${o.negocio.nombre}*`, `Nota de entrega n.º ${num} · ${fecha(v.fecha)}`, o.cliente ? `Cliente: ${o.cliente}` : null, o.cedula ? L.verCedula(o.cedula) : null, '', ...v.lineas.map((l) => `${l.varios ? l.nombre : `${l.cant} × ${l.nombre}`}: ${L.usd(l.cant * l.precio)}`), v.descuento ? `Descuento: ${L.usd(-v.descuento)}` : null, `*Total: ${L.usd(v.total)}*`, debe > 0 ? `Pendiente: ${L.usd(debe)}` : null, '', o.negocio.pie || null, '¡Gracias por tu compra!', enl || null, '_Documento no fiscal_'].filter((x) => x !== null).join('\n');
+  const texto = [`*${o.negocio.nombre}*`, `Nota de entrega n.º ${num} · ${fecha(v.fecha)}`, v.editada > o.fecha ? `Corregida el ${fecha(v.editada)}` : null, o.cliente ? `Cliente: ${o.cliente}` : null, o.cedula ? L.verCedula(o.cedula) : null, '', ...v.lineas.map((l) => `${l.varios ? l.nombre : `${l.cant} × ${l.nombre}`}: ${L.usd(l.cant * l.precio)}`), v.descuento ? `Descuento: ${L.usd(-v.descuento)}` : null, `*Total: ${L.usd(v.total)}*`, debe > 0 ? `Pendiente: ${L.usd(debe)}` : null, '', o.negocio.pie || null, '¡Gracias por tu compra!', enl || null, '_Documento no fiscal_'].filter((x) => x !== null).join('\n');
   dialogo({
     titulo: 'Nota de entrega',
-    cuerpo: h`<div class="papel"><div class="suma"><div>${logo()}<h3>${f?.razon || o.negocio.nombre}</h3>${f?.rif && h`<p>RIF ${f.rif}</p>`}${f?.direccion && h`<p>${f.direccion}</p>`}<p class="gris">${o.negocio.telefono}</p></div><div class="n"><b>N.º ${num}</b><p class="gris">${fecha(v.fecha)}</p></div></div>${(o.cliente || o.cedula) && h`<div>${o.cliente && h`<p>Cliente: ${o.cliente}</p>`}${o.cedula && h`<p>${L.verCedula(o.cedula)}</p>`}</div>`}<table><thead><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Total</th></tr></thead><tbody>${v.lineas.map((l) => h`<tr><td>${l.nombre}</td><td class="n">${l.cant}</td><td class="n">${L.usd(l.precio)}</td><td class="n">${L.usd(l.cant * l.precio)}</td></tr>`)}</tbody></table><div>${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${debe > 0 && h`<div class="suma"><span>Pendiente</span><b>${L.usd(debe)}</b></div>`}</div>${o.negocio.pie && h`<p id="n-pie"><b>${o.negocio.pie}</b></p>`}<p class="gris">Documento no fiscal. No sustituye a la factura.</p></div><button type="button" class="txt no-imp" data-a="cliente-nota" data-id="${id}">${o.cliente || o.cedula ? 'Cambiar datos del cliente' : 'Añadir nombre y cédula del cliente'}</button>`,
+    cuerpo: h`<div class="papel"><div class="suma"><div>${logo()}<h3>${f?.razon || o.negocio.nombre}</h3>${f?.rif && h`<p>RIF ${f.rif}</p>`}${f?.direccion && h`<p>${f.direccion}</p>`}<p class="gris">${o.negocio.telefono}</p></div><div class="n"><b>N.º ${num}</b><p class="gris">${fecha(v.fecha)}</p>${v.editada > o.fecha && h`<p class="gris">Corregida el ${fecha(v.editada)}</p>`}</div></div>${(o.cliente || o.cedula) && h`<div>${o.cliente && h`<p>Cliente: ${o.cliente}</p>`}${o.cedula && h`<p>${L.verCedula(o.cedula)}</p>`}</div>`}<table><thead><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Total</th></tr></thead><tbody>${v.lineas.map((l) => h`<tr><td>${l.nombre}</td><td class="n">${l.cant}</td><td class="n">${L.usd(l.precio)}</td><td class="n">${L.usd(l.cant * l.precio)}</td></tr>`)}</tbody></table><div>${v.descuento > 0 && h`<div class="suma"><span>Descuento</span><span>${L.usd(-v.descuento)}</span></div>`}<div class="suma tot"><span>Total</span><span>${L.usd(v.total)}</span></div>${debe > 0 && h`<div class="suma"><span>Pendiente</span><b>${L.usd(debe)}</b></div>`}</div>${o.negocio.pie && h`<p id="n-pie"><b>${o.negocio.pie}</b></p>`}<p class="gris">Documento no fiscal. No sustituye a la factura.</p></div><button type="button" class="txt no-imp" data-a="cliente-nota" data-id="${id}">${o.cliente || o.cedula ? 'Cambiar datos del cliente' : 'Añadir nombre y cédula del cliente'}</button>`,
     pie: h`<button type="button" class="b" data-a="imprimir">Imprimir o PDF</button><a class="b p" target="_blank" rel="noopener" href="https://wa.me/${tel}?text=${encodeURIComponent(texto)}">Enviar por WhatsApp</a>`,
   });
 }
@@ -914,7 +994,7 @@ const restaurar = () => dialogo({
     const a = f.elements.archivo.files[0]; if (!a) error('Elige el archivo de la copia.');
     let j; try { j = JSON.parse(await a.text()); } catch { error('Ese archivo no es una copia de Crecea.'); }
     if (!copiaValida(j)) error('Ese archivo no es una copia de Crecea o está dañado.');
-    j.datos.movimientos.push(...await cuadrar(null, j.datos.productos, j.datos.movimientos));
+    j.datos.movimientos.push(...cuadrar(j.datos.productos, j.datos.movimientos, j.datos.ventas));
     if (S.cuenta) { await aplicar(db.ALMACENES.flatMap((a) => j.datos[a].map((d) => ({ a, d }))), { subir: true }); sincro?.subir(); }
     else await db.transaccion(async (t) => { for (const x of db.ALMACENES) { t.vacia(x); t.ponLocal(x, ...j.datos[x]); } });
     cambiarA(j.datos.negocios[0].id); canal?.postMessage('cambio'); cerrar(); location.hash = 'inicio'; await refrescar(); avisar(`Copia del ${fecha(j.fecha)} recuperada`);
@@ -948,7 +1028,7 @@ async function salirDemo() {
 /* ---------- acciones ---------- */
 let instalar = null;
 const A = {
-  cerrar, tasa: () => dialogoTasa(), cobrar: () => cobrar(), dia: () => dialogoDia(), hoy: () => { S.dia = null; pintar(); avisar('Las próximas ventas serán de hoy'); }, importar, exportar, demo, 'salir-demo': salirDemo, nota, 'cliente-nota': clienteNota, historial, 'deshacer-lote': deshacerLote, 'plantilla-ventas': plantillaVentas, abonar, anular, 'ver-venta': (id) => verVenta(id), 'ver-cliente': verCliente,
+  cerrar, tasa: () => dialogoTasa(), cobrar: () => cobrar(), dia: () => dialogoDia(), hoy: () => { S.dia = null; pintar(); avisar('Las próximas ventas serán de hoy'); }, importar, exportar, demo, 'salir-demo': salirDemo, nota, 'cliente-nota': clienteNota, historial, 'deshacer-lote': deshacerLote, 'plantilla-ventas': plantillaVentas, abonar, anular, 'editar-venta': editarVenta, 'ver-dia': (k) => verDia(Number(k)), 'vender-dia': () => { const k = diaVer(), va = () => { location.hash = 'vender'; }; if (S.ver === null) { S.dia = null; return va(); } if (S.dia && inicioDia(new Date(S.dia.fecha)) === k) return va(); dialogoDia(va, ymd(k)); }, 'ver-venta': (id) => verVenta(id), 'ver-cliente': verCliente,
   producto: dialogoProducto, imprimir: () => print(), 'editar-negocio': editarNegocio, 'poner-clave': ponerClave, bloquear,
   desbloquear: () => pedirClave('Ver costos', 'Ver costos', abrirCostos), 'quitar-clave': () => pedirClave('Quitar clave', 'Quitar clave', async () => { S.abierto = false; await guardarNegocio({ clave: null }); avisar('Clave quitada'); }),
   respaldar: () => conPermiso(respaldar), restaurar: () => (S.negocio ? conPermiso(restaurar) : restaurar()),
@@ -971,11 +1051,13 @@ const A = {
   instalar: async () => { instalar?.prompt(); await instalar?.userChoice; instalar = null; pintar(); },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; Promise.resolve(A[b.dataset.a](b.dataset.id)).catch((x) => { console.error(x); avisar('Algo falló. No se guardó el cambio.'); }); });
-document.addEventListener('input', (e) => { if (e.target.matches('[data-busca]')) { S.busca = e.target.value; $('#lista').innerHTML = listaDe(); } });
+document.addEventListener('input', (e) => { if (e.target.matches('[data-busca]')) { S.busca = e.target.value; $('#lista').innerHTML = listaDe(); centraDia(); } });
+// En el ordenador el calendario solo se abre pulsando su icono: aquí todo el botón lo abre.
+document.addEventListener('click', (e) => { if (e.target.matches('[data-calendario]')) try { e.target.showPicker(); } catch {} });
 document.addEventListener('change', async (e) => {
   const d = e.target.dataset;
   if ('filtro' in d) { S.filtro = e.target.value; $('#lista').innerHTML = listaInv(); }
-  if ('periodo' in d) { S.periodo = e.target.value; S.tope = 60; pintar(); }
+  if ('calendario' in d && e.target.value) { const [a, m, n] = e.target.value.split('-').map(Number); if (a >= 2000) verDia(new Date(a, m - 1, n).getTime()); }
   if ('credito' in d) guardarNegocio({ credito: e.target.checked });
   if ('mayor' in d) guardarNegocio({ mayor: e.target.checked });
   if ('metodo' in d) { const m = new Set(S.negocio.metodos); e.target.checked ? m.add(d.metodo) : m.delete(d.metodo); if (!m.size) { e.target.checked = true; return avisar('Deja al menos un método de pago.'); } guardarNegocio({ metodos: [...m] }); }

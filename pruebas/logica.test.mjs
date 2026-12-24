@@ -113,3 +113,52 @@ test('tasa oficial de un día: la última publicada hasta entonces', () => {
   const l = [{ promedio: 948.4638, fecha: '2026-12-22' }, { promedio: 940.1, fecha: '2026-12-18' }, { promedio: 949.2226, fecha: '2026-12-28' }];
   assert.equal(L.tasaDelDia(l, '2026-12-22').valor, 9484638); assert.equal(L.tasaDelDia(l, '2026-12-20').valor, 9401000); assert.equal(L.tasaDelDia(l, '2026-12-17'), null); assert.equal(L.tasaDelDia(l, '2027-03-01'), null);
 });
+const vende = (mas = {}) => L.crearVenta({ ...base, lineas: [{ producto_id: 'a', cant: 2, modo: 'detal' }], pagos: [{ metodo: 'pago_movil', monto: L.usdABs(2000, T) }], ...mas }, P(), ctx(5000));
+const datos = (v, mas = {}) => ({ lineas: v.lineas, descuento: v.descuento, tasa: v.tasa, cliente_id: v.cliente_id, pagos: v.pagos.filter((p) => p.tipo !== 'vuelto'), ...mas });
+test('editar sin cambios no toca dinero ni inventario', () => {
+  const { venta: v } = vende(), r = L.editarVenta(v, datos(v), P(), ctx(9000));
+  assert.deepEqual(r.venta.base, [v.pagos[0].id]); assert.deepEqual([r.venta.pagos, r.venta.total, r.venta.quitados, r.movimientos, r.productos], [v.pagos, 2000, undefined, [], []]); assert.ok(r.venta.actualizado > v.actualizado);
+});
+test('editar mueve las existencias solo por la diferencia', () => {
+  const { venta: v, productos: [a] } = vende(), ps = [a, P()[1]];
+  const r = L.editarVenta(v, datos(v, { lineas: [{ ...v.lineas[0], cant: 1, precio: 900 }, { producto_id: 'b', cant: 3, precio: 100 }], pagos: [{ metodo: 'zelle', monto: 1200 }] }), ps, ctx(9000));
+  assert.deepEqual(r.productos.map((p) => [p.id, p.stock]), [['a', 4], ['b', 0]]); assert.deepEqual(r.movimientos.map((m) => m.cant), [1, -3]); assert.deepEqual([r.venta.total, L.saldo(r.venta), r.venta.quitados], [1200, 0, [{ ed: r.venta.edicion, p: v.pagos[0] }]]);
+  assert.throws(() => L.editarVenta(v, datos(v, { lineas: [{ ...v.lineas[0], cant: 6 }] }), ps, ctx(9000)), /Solo quedan 3/);
+  assert.throws(() => L.editarVenta(v, datos(v, { lineas: [{ ...v.lineas[0], cant: 3 }] }), ps, ctx(9000)), /Faltan/);
+  assert.throws(() => L.editarVenta(v, datos(v, { lineas: [] }), ps, ctx(9000)), /al menos/); assert.throws(() => L.editarVenta(v, datos(v, { fecha: 9001 }), ps, ctx(9000)), /futura/);
+  const x = L.anularVenta(r.venta, r.productos, ctx(9500)); assert.deepEqual(x.productos.map((p) => p.stock), [5, 3]); assert.equal(L.porDevolver(x.venta), 0); assert.throws(() => L.editarVenta(x.venta, datos(v), ps, ctx(9900)), /anulada/);
+});
+test('editar cambia el día de la venta y de su cobro, pero no el de un abono posterior', () => {
+  const { venta } = vende({ pagos: [{ metodo: 'zelle', monto: 500 }], credito: true, cliente_id: 'c' }), v = L.abonar(venta, { metodo: 'zinli', monto: 1500 }, ctx(8000));
+  const r = L.editarVenta(v, datos(v, { fecha: 100, anotada: 9000 }), P(), ctx(9000)).venta; assert.deepEqual([r.fecha, r.anotada, r.pagos.map((p) => p.fecha)], [100, 9000, [100, 8000]]);
+  assert.deepEqual(L.editarVenta(v, datos(v, { fecha: 8500 }), P(), ctx(9000)).venta.pagos.map((p) => p.fecha), [8500, 8500]);
+});
+test('editar el total o la tasa recalcula vuelto y bolívares', () => {
+  const { venta: v } = vende({ pagos: [{ metodo: 'efectivo_usd', monto: 2500 }], vuelto_por: 'efectivo_usd' }), igual = L.editarVenta(v, datos(v, { vuelto_por: 'efectivo_usd' }), P(), ctx(9000)).venta; assert.deepEqual(igual.pagos, v.pagos);
+  const r = L.editarVenta(v, datos(v, { descuento: 100, vuelto_por: 'pago_movil' }), P(), ctx(9000)).venta; assert.equal(L.saldo(r), 0); assert.equal(r.pagos[1].monto, -L.usdABs(600, T));
+  const { venta: w } = vende(), t = T * 2, k = L.usdEditados(w, w.pagos, t); assert.deepEqual(k, [1000]); assert.deepEqual(L.usdEditados(w, w.pagos, T), [2000]);
+  const m = L.editarVenta(w, datos(w, { tasa: t, pagos: [{ ...w.pagos[0], monto: L.usdABs(2000, t) }] }), P(), ctx(9000)).venta; assert.deepEqual([m.tasa, m.pagos[0].tasa, L.saldo(m)], [t, t, 0]);
+});
+test('editar una venta importada no toca el inventario', () => {
+  const v = { ...vende().venta, importada: { lote: 'l', ref: '1' }, lineas: [{ id: 'x', producto_id: null, prod: 'a', nombre: 'A', cant: 2, modo: 'detal', precio: 1000, costo: null }] };
+  const r = L.editarVenta(v, datos(v, { lineas: [{ ...v.lineas[0], precio: 500 }, { producto_id: 'b', cant: 9, precio: 100 }], pagos: [{ metodo: 'zelle', monto: 1900 }] }), P(), ctx(9000));
+  assert.deepEqual([r.productos, r.movimientos, r.venta.lineas[1].producto_id, r.venta.lineas[1].prod, r.venta.total], [[], [], null, 'b', 1900]);
+});
+test('al editar, los pagos en Bs partidos no regalan céntimos y completar siempre cuadra', () => {
+  const v = vende().venta, t = 1000000; assert.equal(L.usdEditados(v, [{ metodo: 'pago_movil', monto: 50250 }, { metodo: 'efectivo_bs', monto: 50250 }], t).reduce((a, b) => a + b, 0), 1005);
+  for (let i = 0; i < 1500; i++) {
+    const total = 1 + ((i * 7919) % 90000), t = 10000 + ((i * 104729) % 9e6), ps = [{ metodo: 'zinli', monto: i % 3 ? 0 : total >> 2 }, { metodo: 'pago_movil', monto: L.usdABs(total >> 2, t) + (i % 50) }], p = { metodo: i % 2 ? 'efectivo_bs' : 'zelle', monto: 0 }, todos = [...ps, p], suma = () => L.usdEditados(v, todos, t).reduce((a, b) => a + b, 0);
+    p.monto = L.montoEditado(v, todos, p, total, t); if (p.monto) assert.equal(suma(), total);
+  }
+});
+test('un abono en Bs conserva su tasa aunque cambie de método', () => {
+  const { venta } = vende({ tasa: 2000000, pagos: [], credito: true, cliente_id: 'c' }), v = L.abonar(venta, { metodo: 'pago_movil', monto: 100000, tasa: 1000000 }, ctx(8000)), [a] = v.pagos; assert.equal(a.usd, 1000);
+  const x = { ...a, metodo: 'efectivo_bs' }; x.monto = L.montoEditado(v, [x], x, 1000, v.tasa); const r = L.editarVenta(v, datos(v, { pagos: [x], credito: true }), P(), ctx(9000)).venta; assert.deepEqual([r.pagos[0].monto, r.pagos[0].usd, r.pagos[0].tasa, L.saldo(r)], [100000, 1000, 1000000, 1000]);
+});
+test('números mal escritos se rechazan', () => { for (const t of ['1..20', '12,3,4', '1.23.456', '1,,5']) assert.equal(L.leerDinero(t), null, t); for (const [t, c] of [['12.345,6', 1234560], ['1,234,567', 123456700], ['.5', 50], ['1500', 150000]]) assert.equal(L.leerDinero(t), c, t); });
+test('editar pagos en Bs partidos: nunca negativos y el que queda se recalcula', () => {
+  const t = 1000000, x = { ...base, tasa: t, lineas: [{ producto_id: 'a', cant: 1, modo: 'detal' }], pagos: [{ metodo: 'pago_movil', monto: 50050 }, { metodo: 'efectivo_bs', monto: 49950 }] }, v = L.crearVenta(x, P(), ctx(10)).venta;
+  assert.deepEqual(v.pagos.map((p) => p.usd), [501, 499]); assert.deepEqual(L.usdEditados(v, v.pagos, t), [501, 499]); assert.deepEqual(L.usdEditados(v, [v.pagos[1]], t), [500]);
+  const r = L.editarVenta(v, datos(v, { pagos: [v.pagos[1], { metodo: 'zelle', monto: 500 }] }), P(), ctx(20)).venta; assert.deepEqual([r.pagos.map((p) => p.usd), L.saldo(r)], [[500, 500], 0]);
+  let d = L.crearVenta({ ...x, pagos: [], credito: true, cliente_id: 'c' }, P(), ctx(10)).venta; for (let i = 0; i < 4; i++) d = L.abonar(d, { metodo: 'pago_movil', monto: 10050, tasa: t }, ctx(20)); assert.ok(L.usdEditados(d, [...d.pagos, { metodo: 'pago_movil', monto: 100 }], t).every((u) => u > 0));
+});

@@ -1,14 +1,12 @@
 // Mantiene el almacén local igual que la cuenta. `nube` solo sabe escuchar y subir registros (ver nube.js).
 import * as db from './db.js';
-import { fusionar, firma, paraNube, valido } from './fusion.js';
+import { fusionar, firma, paraNube, valido, existencias } from './fusion.js';
 import { mover } from './logica.js';
 
-const suma = (ms) => ms.reduce((s, m) => s + m.cant, 0);
 // Las existencias viajan como movimientos. Si a un producto le falta alguno (datos antiguos), se añade el que cuadra.
-export async function cuadrar(t, productos, movimientos) {
-  const total = new Map();
-  for (const m of movimientos) total.set(m.producto_id, (total.get(m.producto_id) || 0) + m.cant);
-  return productos.flatMap((p) => { const falta = (p.stock || 0) - (total.get(p.id) || 0); return falta ? [mover(p.negocio_id, p.id, falta, 'cuadre', null, { uid: () => `${p.id}-cuadre-${p.actualizado || 0}`, ahora: p.creado || p.actualizado || 0 })] : []; });
+export function cuadrar(productos, movimientos, ventas) {
+  const de = new Map(), vs = new Map(ventas.map((v) => [v.id, v])); for (const m of movimientos) { if (!de.has(m.producto_id)) de.set(m.producto_id, []); de.get(m.producto_id).push(m); }
+  return productos.flatMap((p) => { const falta = (p.stock || 0) - existencias(de.get(p.id) || [], (id) => vs.get(id)); return falta ? [mover(p.negocio_id, p.id, falta, 'cuadre', null, { uid: () => `${p.id}-cuadre-${p.actualizado || 0}`, ahora: p.creado || p.actualizado || 0 })] : []; });
 }
 
 // Combina registros llegados de la cuenta (o de una copia) con lo que hay aquí. Devuelve si algo cambió.
@@ -24,11 +22,16 @@ export function aplicar(regs, { cursor, uid, subir = false } = {}) {
         t.ponLocal(a, { ...m, ...local }); cambio = true;
         if (a === 'movimientos') tocados.add(m.producto_id);
         if (a === 'productos' && !aqui) tocados.add(m.id);
+        if (a === 'ventas') for (const id of m.toca || []) tocados.add(id);
         if (a === 'ventas' || (a === 'negocios' && !aqui)) negocios.add(m.negocio_id || m.id);
       }
       if (subir || firma(a, m) !== firma(a, d)) t.encolar(a, m.id);
     }
-    for (const id of tocados) { const p = await t.dame('productos', id), stock = suma(await t.movsDe(id)); if (p && p.stock !== stock) t.ponLocal('productos', { ...p, stock }); }
+    for (const id of tocados) {
+      const p = await t.dame('productos', id); if (!p) continue;
+      const ms = await t.movsDe(id), vs = new Map(); for (const m of ms) if (m.ed && !vs.has(m.origen)) vs.set(m.origen, await t.dame('ventas', m.origen));
+      const stock = existencias(ms, (v) => vs.get(v)); if (p.stock !== stock) t.ponLocal('productos', { ...p, stock });
+    }
     for (const id of negocios) {
       const n = await t.dame('negocios', id); if (!n) continue;
       const vs = await t.todos('ventas', id), mayor = (f, x) => vs.reduce((s, v) => Math.max(s, (f(v) || 0) + 1), x || 1);
@@ -47,7 +50,7 @@ export const vincular = (cuenta, nueva) => db.transaccion(async (t) => {
   for (const n of await t.todos('negocios')) {
     const ps = await t.todos('productos', n.id), vs = await t.todos('ventas', n.id);
     if (n.demo || (!nueva && !ps.length && !vs.length && !n.logo && !n.fiscal && !n.telefono && !n.web && !n.pie)) { await t.quitaNegocio(n.id); continue; }
-    const ms = await t.todos('movimientos', n.id); t.ponLocal('movimientos', ...(await cuadrar(t, ps, ms)));
+    const ms = await t.todos('movimientos', n.id); t.ponLocal('movimientos', ...cuadrar(ps, ms, vs));
     t.encolar('negocios', n.id);
     for (const a of db.ALMACENES.slice(1)) for (const x of await t.todos(a, n.id)) t.encolar(a, x.id);
   }
