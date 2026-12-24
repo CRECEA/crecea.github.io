@@ -103,3 +103,13 @@ test('el lector convierte solo los precios en bolívares y no frena por una pág
   await assert.rejects(leerArchivos([txt(16)], { preguntarIA: async () => ({}) }), /máximo de 15/);
   await assert.rejects(leerArchivos([txt(5)], { preguntarIA: async () => { throw Object.assign(new Error('cupo'), { parar: true }); } }), /cupo/);
 });
+test('una venta anotada después lleva su día; la existencia baja ahora', () => {
+  const d = { ...base, lineas: [{ producto_id: 'a', cant: 1, modo: 'detal' }], pagos: [{ metodo: 'efectivo_usd', monto: 1500 }], vuelto_por: 'efectivo_usd' }, r = L.crearVenta(d, P(), { ...ctx(9000), fecha: 500 });
+  assert.deepEqual([r.venta.fecha, r.venta.anotada, r.venta.actualizado, r.venta.pagos.map((p) => p.fecha), r.movimientos[0].fecha, r.productos[0].stock], [500, 9000, 9000, [500, 500], 9000, 4]);
+  assert.equal(L.resumen([r.venta], 0, 1000).cobrado, 1000); assert.equal(L.resumen([r.venta], 1000, 1e4).vendido, 0);
+  assert.throws(() => L.crearVenta(d, P(), { ...ctx(9000), fecha: 9001 }), /futura/); assert.ok(!('anotada' in L.crearVenta(d, P(), ctx()).venta));
+});
+test('tasa oficial de un día: la última publicada hasta entonces', () => {
+  const l = [{ promedio: 948.4638, fecha: '2026-12-22' }, { promedio: 940.1, fecha: '2026-12-18' }, { promedio: 949.2226, fecha: '2026-12-28' }];
+  assert.equal(L.tasaDelDia(l, '2026-12-22').valor, 9484638); assert.equal(L.tasaDelDia(l, '2026-12-20').valor, 9401000); assert.equal(L.tasaDelDia(l, '2026-12-17'), null); assert.equal(L.tasaDelDia(l, '2027-03-01'), null);
+});

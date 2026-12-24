@@ -91,8 +91,10 @@ function crearPago({ metodo: id, monto, tasa, tipo = 'cobro', ref = '' }, { uid,
 export const pagado = (v) => v.pagos.reduce((s, p) => s + p.usd, 0);
 export const saldo = (v) => (v.estado === 'anulada' ? 0 : v.total - pagado(v));
 
+// `ctx.fecha`: día de una venta anotada después. La venta y sus cobros llevan ese día; las existencias salen ahora.
 // Devuelve la venta, los productos con su existencia nueva y los movimientos. No guarda nada.
 export function crearVenta(datos, productos, ctx) {
+  const dia = ctx.fecha ?? ctx.ahora; exigir(dia <= ctx.ahora, 'La fecha de la venta no puede ser futura.');
   const { lineas, descuento = 0, pagos = [], vuelto_por, cliente_id = null, credito = false, tasa = null, negocio_id, numero } = datos;
   exigir(lineas.length, 'Añade al menos un producto.');
   const cambiados = new Map();
@@ -107,7 +109,7 @@ export function crearVenta(datos, productos, ctx) {
   const { subtotal, total } = totalDe(detalle, descuento);
   exigir(Number.isInteger(descuento) && descuento >= 0, 'Revisa el descuento.');
   exigir(total >= 0, 'El descuento es mayor que la venta.');
-  const cobros = pagos.map((p) => crearPago({ ...p, tasa }, ctx));
+  const cobros = pagos.map((p) => crearPago({ ...p, tasa }, { ...ctx, ahora: dia }));
   usdDePagos(cobros, tasa).forEach((x, i) => (cobros[i].usd = x));
   const recibido = cobros.reduce((s, p) => s + p.usd, 0);
   if (recibido < total) {
@@ -119,9 +121,9 @@ export function crearVenta(datos, productos, ctx) {
     exigir(m, 'Indica cómo das el vuelto.');
     const sobra = recibido - total;
     exigir(m.moneda === 'USD' || tasa > 0, 'Escribe la tasa del día para dar vuelto en bolívares.');
-    cobros.push({ id: ctx.uid(), fecha: ctx.ahora, tipo: 'vuelto', metodo: m.id, moneda: m.moneda, monto: -(m.moneda === 'VES' ? usdABs(sobra, tasa) : sobra), tasa, usd: -sobra, ref: '' });
+    cobros.push({ id: ctx.uid(), fecha: dia, tipo: 'vuelto', metodo: m.id, moneda: m.moneda, monto: -(m.moneda === 'VES' ? usdABs(sobra, tasa) : sobra), tasa, usd: -sobra, ref: '' });
   }
-  const venta = { id: ctx.uid(), negocio_id, numero, fecha: ctx.ahora, actualizado: ctx.ahora, estado: 'vigente', cliente_id, tasa, lineas: detalle, subtotal, descuento, total, pagos: cobros, nota: null };
+  const venta = { id: ctx.uid(), negocio_id, numero, fecha: dia, ...(ctx.fecha && { anotada: ctx.ahora }), actualizado: ctx.ahora, estado: 'vigente', cliente_id, tasa, lineas: detalle, subtotal, descuento, total, pagos: cobros, nota: null };
   const movimientos = detalle.map((l) => mover(negocio_id, l.producto_id, -l.cant, 'venta', venta.id, ctx));
   return { venta, productos: [...cambiados.values()], movimientos };
 }
@@ -161,6 +163,12 @@ export function devolver(venta, ctx) {
   exigir(venta.estado === 'anulada' && pagado(venta) > 0, 'No hay dinero por devolver.');
   const ya = new Set(venta.pagos.map((p) => p.id)), faltan = venta.pagos.filter((p) => p.tipo !== 'devolucion' && !ya.has(`${p.id}-dev`));
   return { ...venta, actualizado: ctx.ahora, pagos: [...venta.pagos, ...faltan.map((p) => ({ ...p, id: `${p.id}-dev`, fecha: ctx.ahora, tipo: 'devolucion', monto: -p.monto, usd: -p.usd }))] };
+}
+
+// Tasa oficial que regía un día («2026-12-21»): la última publicada hasta esa fecha. Los fines de semana sigue la del viernes.
+export function tasaDelDia(lista, dia) {
+  const x = lista.filter((y) => y.fecha <= dia && y.promedio > 0).reduce((a, b) => (!a || b.fecha > a.fecha ? b : a), null);
+  return x && Date.parse(dia) - Date.parse(x.fecha) <= 10 * 864e5 ? { valor: Math.round(x.promedio * 1e4), fecha: x.fecha } : null;
 }
 
 // Vendido y ganancia van por fecha de venta; lo cobrado, por fecha de cada pago.
