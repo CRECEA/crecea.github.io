@@ -1,0 +1,12 @@
+{
+  // Conexión de Crecea con asistentes. Publicar: npx wrangler deploy -c conexion/wrangler.jsonc
+  // Secreto PASE: npx wrangler secret put PASE -c conexion/wrangler.jsonc (su huella SHA-256 va en conexion.sql).
+  "name": "crecea-conexion",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "vars": {
+    "SUPABASE_URL": "https://vhnpfxrtbickaqxuosmn.supabase.co",
+    "SUPABASE_CLAVE": "sb_publishable_8MjoRiFev2Bqlr4lk4G96Q_5Qe_rFs0"
+  }
+}

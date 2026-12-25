@@ -8,6 +8,7 @@
     "pdf": "esbuild nube-src/pdf.js --bundle --format=esm --minify --target=es2022 --legal-comments=none --outdir=app/pdf && esbuild node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs --minify --target=es2022 --legal-comments=none --outfile=app/pdf/pdf.worker.js"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@supabase/supabase-js": "^2.121.0",
     "esbuild": "0.28.2",
     "pdfjs-dist": "^6.5.438"

@@ -1,6 +1,6 @@
 import * as L from './logica.js';
 import * as db from './db.js';
-import { hayNube, hayIA, hayCorreos } from './config.js';
+import { hayNube, hayIA, hayCorreos, hayAsistentes, CONFIG } from './config.js';
 import { aplicar, cuadrar, vincular, repetidos, heredar, crearSincro } from './sincro.js';
 import { valido } from './fusion.js';
 import { encoger, leerArchivos, tablasDeArchivo } from './importa.js';
@@ -926,6 +926,7 @@ function ajustes() {
   return h`<div class="cab"><h1>Ajustes</h1></div>
   ${seccion('Tu negocio', 'Aparece en tus notas de entrega. Si no tienes página web, tus clientes verán el enlace a tu WhatsApp.', h`<div class="lista"><div class="lin"><span>Nombre</span><b>${n.nombre}</b></div><div class="lin"><span>Logo</span><span>${n.logo ? logo() : h`<button class="txt" data-a="editar-negocio">Añadir</button>`}</span></div><div class="lin"><span>WhatsApp</span><span>${n.telefono || '—'}</span></div><div class="lin"><span>Página web</span><span>${n.web ? h`<a target="_blank" rel="noopener" href="${L.enlaceNegocio(n)}">${n.web.replace(/^https?:\/\//i, '')}</a>` : h`<button class="txt" data-a="editar-negocio" data-id="web">Añadir</button>`}</span></div><div class="lin"><span>Pie de la nota</span><span>${n.pie || h`<button class="txt" data-a="editar-negocio" data-id="pie">Añadir</button>`}</span></div><div class="lin"><span>Datos fiscales</span><span>${f?.rif || 'Sin registrar'}</span></div></div><button class="b" data-a="editar-negocio">Editar</button>`)}
   ${hayNube() && seccion('Tu cuenta', 'Con tu correo y tu contraseña usas el mismo inventario en cualquier dispositivo. Sin internet la app sigue funcionando y se pone al día al volver.', S.cuenta ? h`<div class="lista"><div class="lin"><span>Correo</span><b>${S.cuenta.correo}</b></div><div class="lin"><span>Estado</span><span class="nube e-${S.nube}">${textoNube()}</span></div></div><div class="fila">${S.nube === 'sesion' && h`<button class="b p" data-a="cuenta" data-id="entrar">Volver a entrar</button>`}<button class="b" data-a="cambiar-clave">Cambiar contraseña</button><button class="b" data-a="salir">Cerrar sesión</button></div>` : h`<div class="fila"><button class="b p" data-a="cuenta">Crear cuenta</button><button class="b" data-a="cuenta" data-id="entrar">Ya tengo cuenta</button></div>`)}
+  ${hayAsistentes() && S.cuenta && seccion('Asistentes', 'Conecta Claude, Codex, Antigravity u otro asistente para consultar tu inventario y anotar ventas conversando. Nunca ven tus costos y siempre piden confirmación.', h`<button class="b" data-a="asistentes">Ver y conectar</button>`)}
   ${seccion('Cobros', 'Elige qué métodos aceptas. Las deudas siempre se guardan en dólares.', h`<div class="lista">${L.METODOS.map((m) => h`<label class="chk"><input type="checkbox" data-metodo="${m.id}" ${n.metodos.includes(m.id) && 'checked'}>${m.nombre}</label>`)}</div><label class="chk"><input type="checkbox" data-credito ${n.credito && 'checked'}>Permitir ventas a crédito</label><label class="chk"><input type="checkbox" data-mayor ${alMayor() && 'checked'}><span>Vender también al mayor<small class="gris">Cada producto puede tener un segundo precio y al vender eliges cuál usar.</small></span></label>`)}
   ${seccion('Clave para los costos', 'Oculta costos y ganancias a quien use la app contigo. Protege la pantalla, pero no cifra los datos del dispositivo.', n.clave ? h`<p>Clave activada. ${S.abierto ? 'Ahora se ven los costos.' : 'Los costos están ocultos.'}</p><div class="fila"><button class="b" data-a="${S.abierto ? 'bloquear' : 'desbloquear'}">${S.abierto ? 'Ocultar costos' : 'Ver costos'}</button><button class="b" data-a="quitar-clave">Quitar clave</button></div>` : h`<button class="b" data-a="poner-clave">Crear clave</button>`)}
   ${seccion('Copia de seguridad', S.cuenta ? 'Tus datos ya están en tu cuenta. Una copia te sirve para guardarlos también por tu lado.' : 'Todo vive en este dispositivo. Si se daña o borras los datos del navegador, solo podrás recuperarlo con una copia.', h`<p>${n.respaldo ? `Última copia: ${fecha(n.respaldo)}, ${hora(n.respaldo)}.` : 'Aún no has guardado ninguna.'}</p><div class="fila"><button class="b p" data-a="respaldar">Guardar copia</button><button class="b" data-a="restaurar">Recuperar una copia</button></div><p class="gris">Guárdala fuera del teléfono: en Google Drive o en tu correo. Incluye tus costos.</p>`)}
@@ -947,6 +948,31 @@ function editarNegocio(foco) {
     },
   });
 }
+
+/* asistentes: cada conexión tiene su llave y se quita cuando se quiera */
+const ASISTENTES = ['Claude', 'Codex', 'Antigravity', 'Otro'];
+async function asistentes() {
+  const id = S.negocio.id; let cs;
+  try { cs = await conNube((n) => n.conexiones(id)); if (!Array.isArray(cs)) error('Vuelve a entrar en tu cuenta.'); } catch (x) { return avisar(x.message); }
+  dialogo({
+    titulo: 'Asistentes', cuerpo: h`${cs.length ? h`<div class="lista">${cs.map((c) => h`<div class="lin"><span>${c.nombre}<small class="gris">${c.usada ? `Se usó el ${fecha(Date.parse(c.usada))}, ${hora(Date.parse(c.usada))}` : 'Todavía sin usar'}</small></span><button type="button" class="txt" data-a="desconectar" data-id="${c.id}">Quitar</button></div>`)}</div>` : h`<p class="gris">Aún no hay ninguno conectado a ${S.negocio.nombre}.</p>`}<h3>Conectar uno</h3><div class="fila">${ASISTENTES.map((a) => h`<button type="button" class="b" data-a="conectar" data-id="${a}">${a}</button>`)}</div>`,
+    pie: h`<button type="button" class="b" data-a="cerrar">Cerrar</button>`,
+  });
+}
+async function conectarAsistente(nombre) {
+  const llave = `crc_${btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')}`, url = CONFIG.conexion;
+  try { const h = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(llave))); if (await conNube((n) => n.conectar(S.negocio.id, nombre, h)) === sinVerificar) error('Vuelve a entrar en tu cuenta.'); } catch (x) { return avisar(x.message); }
+  const win = /win/i.test(navigator.userAgent), orden = nombre === 'Claude' ? `claude mcp add --transport http --scope user crecea ${url} --header "Authorization: Bearer ${llave}"`
+    : nombre === 'Codex' ? `${win ? `setx CRECEA_LLAVE "${llave}"; ` : `echo 'export CRECEA_LLAVE="${llave}"' >> ~/.profile; `}codex mcp add crecea --url ${url} --bearer-token-env-var CRECEA_LLAVE` : '';
+  const dato = (t, v) => h`<div class="copia"><span>${t}</span><code>${v}</code><button type="button" class="b" data-copia="${v}">Copiar</button></div>`;
+  dialogo({
+    titulo: `Conectar ${nombre === 'Otro' ? 'un asistente' : nombre}`, cuerpo: h`${orden ? h`<p>Copia esta orden, pégala en ${win ? 'PowerShell' : 'la terminal'} y pulsa Intro. Después cierra ${nombre} y vuelve a abrirlo.</p>${dato('Orden', orden)}`
+      : h`<p>${nombre === 'Antigravity' ? 'En Antigravity abre Plugins, Installed, MCP Servers, pulsa + y después Custom. Pega la dirección y, en Other options, añade una cabecera con este nombre y este valor.' : 'Añade un servidor MCP remoto con esta dirección y esta cabecera.'}</p>${dato('Dirección', url)}${dato('Nombre de la cabecera', 'Authorization')}${dato('Valor de la cabecera', `Bearer ${llave}`)}`}<p class="gris">La llave solo se muestra ahora. Trátala como una contraseña: quien la tenga puede ver y anotar ventas de ${S.negocio.nombre}. Si se pierde, quítala y conecta otra vez.</p>`,
+    pie: h`<button type="button" class="b" data-a="asistentes">Listo</button>`,
+    alPintar: (f) => { f.addEventListener('click', async (e) => { const b = e.target.closest('[data-copia]'); if (!b) return; try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = 'Copiado'; } catch { getSelection().selectAllChildren(b.previousElementSibling); } }); },
+  });
+}
+const quitarAsistente = (id) => confirmar('¿Quitar este asistente?', 'Deja de tener acceso al momento. Las ventas que anotó se conservan.', 'Quitar', async () => { await conNube((n) => n.desconectar(id)); cerrar(); avisar('Asistente quitado'); });
 
 /* clave */
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -1033,7 +1059,7 @@ const A = {
   desbloquear: () => pedirClave('Ver costos', 'Ver costos', abrirCostos), 'quitar-clave': () => pedirClave('Quitar clave', 'Quitar clave', async () => { S.abierto = false; await guardarNegocio({ clave: null }); avisar('Clave quitada'); }),
   respaldar: () => conPermiso(respaldar), restaurar: () => (S.negocio ? conPermiso(restaurar) : restaurar()),
   devolver: async (id) => { await guardar(async (t) => t.pon('ventas', L.devolver(await t.dame('ventas', id), ctx()))); verVenta(id); avisar('Devolución registrada'); },
-  acceso: (m) => { S.acceso = m; bienvenida(); }, 'sin-cuenta': () => { S.sinCuenta = true; bienvenida(); }, 'con-cuenta': () => { S.sinCuenta = false; S.acceso = 'crear'; bienvenida(); }, cuenta: dialogoCuenta, olvido, 'cambiar-clave': cambiarClave, salir: salirCuenta,
+  acceso: (m) => { S.acceso = m; bienvenida(); }, 'sin-cuenta': () => { S.sinCuenta = true; bienvenida(); }, 'con-cuenta': () => { S.sinCuenta = false; S.acceso = 'crear'; bienvenida(); }, cuenta: dialogoCuenta, asistentes, conectar: conectarAsistente, desconectar: quitarAsistente, olvido, 'cambiar-clave': cambiarClave, salir: salirCuenta,
   estadisticas: () => { S.tab = 'resumen'; S.est = 'mes'; S.ref = Date.now(); S.barra = null; location.hash = 'ventas'; },
   est: (k) => { S.est = k; S.barra = null; S.ref = Date.now(); pintar(); animaGraf(); }, ir: (n) => { S.ref = L.mueve(S.est, S.ref, +n); S.barra = null; pintar(); animaGraf(); },
   barra: (i) => { S.barra = S.barra === +i ? null : +i; pintar(); $(`[data-a=barra][data-id="${i}"]`)?.focus({ preventScroll: true }); },

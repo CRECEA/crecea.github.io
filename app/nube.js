@@ -39,6 +39,11 @@ export const salir = async () => { await (await sdk()).auth.signOut({ scope: 'lo
 // Sin internet lanza un error en vez de decir que no hay sesión.
 export const sesion = async () => dato(bien(await (await sdk()).auth.getSession()).session?.user);
 
+// Llaves de los asistentes. A la cuenta solo llega la huella: la llave se enseña una vez y no se puede volver a ver.
+export const conexiones = async (negocio) => bien(await (await sdk()).from('conexiones').select('id,nombre,creada,usada').eq('negocio', negocio).order('creada'));
+export const conectar = async (negocio, nombre, huella) => { bien(await (await sdk()).from('conexiones').insert({ negocio, nombre, huella })); };
+export const desconectar = async (id) => { bien(await (await sdk()).from('conexiones').delete().eq('id', id)); };
+
 const PAGINA = 400;
 export function escuchar(uid, desde, alLlegar, alFallar) {
   let vivo = true, bajando = false, otra = false, cursor = desde, reloj, canal;
