@@ -1,0 +1,103 @@
+// El bot de WhatsApp con Zernio, Crecea y la IA simulados: a quién contesta, cuándo se aparta y qué no deja salir.
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import bot, { Chat, Tienda, TIEMPOS } from '../whatsapp/index.js';
+import { reparo } from '../whatsapp/charla.js';
+
+const PS = [{ nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
+const bien = (respuesta, mas) => ({ respuesta, productos: [], no_hay: false, persona: false, ...mas });
+let reloj, enviados, ia, crecea, chats, env, falla; const real = Date.now; Date.now = () => reloj;
+class Alma { constructor() { this.m = new Map(); this.a = null; }
+  async get(k) { return structuredClone(this.m.get(k)); } async put(k, v) { for (const [a, b] of typeof k === 'string' ? [[k, v]] : Object.entries(k)) this.m.set(a, structuredClone(b)); }
+  async delete(k) { for (const x of [k].flat()) this.m.delete(x); } async setAlarm(t) { this.a = t; } async deleteAll() { this.m.clear(); this.a = null; } }
+const espacio = (Clase) => { const os = new Map(); return { os, idFromName: (n) => n, get: (n) => { if (!os.has(n)) { const storage = new Alma(); os.set(n, Object.assign(new Clase({ storage }, env), { storage })); } return { fetch: (u, o) => os.get(n).fetch(new Request(u, o)) }; } }; };
+beforeEach(() => {
+  reloj = 1.8e12; enviados = []; falla = 0; ia = async () => bien('Hola'); crecea = { buscar_productos: () => ({ productos: PS, encontrados: 2, metodos_de_pago: ['zinli'] }) };
+  env = { FIRMA: 'f', LLAVE: 'll', ZERNIO: 'z', CUENTA: 'cta', DUENOS: '+58 412-1112233', NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: '', SIN_PAUSA: true, AI: { run: async (m, o) => ({ response: await ia(o) }) },
+    CRECEA: { fetch: async (u, o) => { const { params: q } = JSON.parse(o.body), r = await crecea[q.name](q.arguments); return Response.json({ jsonrpc: '2.0', id: 1, result: { isError: !!r.error, content: [{ type: 'text', text: r.error || JSON.stringify(r) }] } }); } } };
+  env.CHAT = espacio(Chat); env.TIENDA = espacio(Tienda); chats = env.CHAT.os;
+  globalThis.fetch = async (u, o) => { if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
+});
+test.after(() => { Date.now = real; });
+let n = 0;
+const manda = (cuerpo, firma) => { const b = JSON.stringify(cuerpo); return bot.fetch(new Request('https://x/zernio', { method: 'POST', body: b, headers: { 'x-zernio-signature': firma ?? createHmac('sha256', 'f').update(b).digest('hex') } }), env); };
+const msj = (conv, text, mas = {}) => ({ event: 'message.received', message: { conversationId: conv, platform: 'whatsapp', platformMessageId: `m${++n}`, direction: 'incoming', text, attachments: [], sender: { id: conv === 'yo' ? '584121112233' : '584240000000', name: 'Ana' }, sentAt: new Date(reloj).toISOString(), ...mas }, conversation: { participantId: '584240000000' }, account: { id: 'cta' } });
+const nuestro = (conv, text, mas) => { const e = msj(conv, text, { direction: 'outgoing', source: 'whatsapp_business_app', sentVia: null, ...mas }); e.event = 'message.sent'; return e; };
+// Adelanta el reloj y dispara las alarmas que toquen.
+const pasa = async (ms) => { const fin = reloj + ms; for (let i = 0; i < 50; i++) { const s = [...chats.values()].filter((c) => c.storage.a && c.storage.a <= fin).sort((a, b) => a.storage.a - b.storage.a)[0]; if (!s) break; reloj = Math.max(reloj, s.storage.a); s.storage.a = null; await s.alarm(); } reloj = fin; };
+const enciende = async () => { await manda(msj('yo', 'encender clientes')); await pasa(2e3); enviados = []; };
+
+test('rechaza firmas falsas y no contesta a clientes hasta que se enciende', async () => {
+  assert.equal((await manda(msj('c', 'hola'), '0'.repeat(64))).status, 401); assert.equal((await manda(msj('c', 'hola'), '')).status, 401);
+  assert.equal((await manda(msj('c', 'hola'))).status, 200); await pasa(6e4); assert.equal(enviados.length, 0); assert.equal((await chats.get('c').storage.get('charla')), undefined);
+  await enciende(); await manda(msj('c', 'hola')); await pasa(6e4); assert.deepEqual(enviados.map((x) => x.slice(0, 2)), [['c', 'Hola']]);
+});
+test('junta mensajes seguidos, no repite avisos dobles y ve toda la charla', async () => {
+  await enciende(); let visto; ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content); return bien('Van'); };
+  const a = msj('c', 'hola'); await manda(a); await manda(a); await pasa(4e3); await manda(msj('c', 'precio?')); await pasa(6e4); assert.equal(enviados.length, 1); assert.deepEqual(visto, ['hola', 'precio?']);
+});
+test('si alguien de la tienda escribe en ese chat, el bot se aparta dos horas', async () => {
+  await enciende(); await manda(msj('c', 'hola')); await pasa(3e3); await manda(nuestro('c', 'Hola, soy yo')); await pasa(6e4); await manda(msj('c', 'gracias')); await pasa(TIEMPOS.chat - 12e4); assert.equal(enviados.length, 0);
+  await pasa(3e5); await manda(msj('c', 'otra cosa')); await pasa(6e4); assert.equal(enviados.length, 1);
+});
+test('si alguien escribe en otro chat, espera 15 minutos y luego atiende lo pendiente', async () => {
+  await enciende(); await manda(nuestro('otro', 'hola')); await manda(msj('c', 'precio?')); await pasa(TIEMPOS.dentro - 6e4); assert.equal(enviados.length, 0); await pasa(2 * 6e4); assert.equal(enviados.length, 1);
+});
+test('si alguien responde mientras el bot piensa, no envía nada', async () => {
+  await enciende(); ia = async () => { await manda(nuestro('c', 'ya te atiendo')); return bien('Tarde'); }; await manda(msj('c', 'hola')); await pasa(6e5); assert.equal(enviados.length, 0);
+  ia = async () => { await manda(nuestro('otro', 'x')); ia = async () => bien('Luego'); return bien('Tarde'); }; await pasa(TIEMPOS.chat); await manda(msj('d', 'hola')); await pasa(6e5); assert.equal(enviados.length, 0); await pasa(TIEMPOS.dentro); assert.equal(enviados.length, 1);
+});
+test('sus propios mensajes y los atrasados no cuentan', async () => {
+  await enciende(); await manda(nuestro('c', 'bot', { source: 'cloud_api', sentVia: 'api' })); await manda(msj('c', 'viejo', { sentAt: new Date(reloj - 2 * TIEMPOS.viejo).toISOString() })); await manda(nuestro('c', 'viejo', { sentAt: new Date(reloj - 2 * TIEMPOS.viejo).toISOString() })); await pasa(6e4); assert.equal(enviados.length, 0);
+  await manda(msj('c', 'hola')); await pasa(6e4); assert.equal(enviados.length, 1);
+});
+test('si Zernio falla, reintenta con el mismo texto y la misma clave', async () => {
+  await enciende(); let k = 0; ia = async () => bien(`v${++k}`); falla = 1; await manda(msj('c', 'hola')); await pasa(3e5); assert.equal(k, 1); assert.equal(enviados.length, 1); assert.equal(enviados[0][1], 'v1');
+});
+test('avisa a los dueños cuando hace falta una persona', async () => {
+  await enciende(); ia = async () => bien('Enseguida te confirman.', { persona: true }); await manda(msj('c', 'quiero comprar')); await pasa(6e4);
+  assert.deepEqual(enviados.map((x) => x[0]), ['c', 'yo']); assert.match(enviados[1][1], /Te necesita: Ana \(\+584240000000\)\n«quiero comprar»/); await manda(msj('c', 'ok')); await pasa(6e4); assert.equal(enviados.length, 3);
+});
+test('no deja salir precios, enlaces, bolívares ni existencias inventadas', async () => {
+  const v = (t, m) => reparo(bien(t, m), PS, env), s88 = { productos: [1] };
+  for (const t of ['Están en {precio 1} y tienes 7 días', `Mira ${CAT}.`, 'También en t.com', 'El S88 está disponible', 'Por el momento no hay HW9, pero está el S88 en {precio 1}']) assert.equal(v(t, s88), null, t);
+  for (const t of ['Te los dejo en $1', 'Cuesta 15$', 'Son 10 dólares', 'Serían Bs 6.000', 'Son 6000 bolívares', 'Son VES 6000', 'Cuestan 15,00', 'Son {precio}']) assert.match(v(t, s88), /precio|cifra/, t);
+  for (const t of ['Mira https://malo.com/x', 'Entra en malo.com/x']) assert.match(v(t), /enlace/); for (const t of ['Quedan 4 disponibles', 'En stock: 99', 'Tengo 3 unidades']) assert.match(v(t, s88), /unidades/, t);
+  assert.match(v('El HW9 en {precio 2}'), /AGOTADO/); assert.match(v('Tenemos S88 y HW9', { productos: [1, 2] }), /AGOTADO/); assert.match(v('Tenemos el HW9'), /AGOTADO/); assert.match(v('x', { productos: [9] }), /lista/); assert.match(v('Paga al 0412 1234567'), /teléfonos/);
+  await enciende(); ia = async () => bien('A $1', s88); await manda(msj('c', 'a $1?')); await pasa(6e4); assert.equal(enviados[0][1], 'Déjame confirmarlo y te escribo por aquí.');
+  ia = async () => bien('Los s88 están en {precio 1}.', s88); await manda(msj('d', 'precio?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $15.'));
+});
+test('si no hay y no ofrece nada, añade el catálogo', async () => {
+  await enciende(); ia = async () => bien('Por el momento no hay.', { productos: [1, 2], no_hay: true }); await manda(msj('c', 'hw9?')); await pasa(6e4); assert.ok(enviados[0][1].includes(CAT));
+});
+test('una venta solo se guarda con el sí del dueño, y un cliente nunca llega a esa parte', async () => {
+  const orden = { accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 2, precio: null }], pagos: [{ metodo: 'zinli', monto: null }], credito: false, pregunta: null }, hechos = []; let pedido, nc = 0;
+  ia = async () => orden; crecea.preparar_venta = (a) => { pedido = a; return { propuesta: 'Registrar esta venta', fecha: 'hoy', productos: ['2 × S88'], total: '$30,00', pagos: ['Zinli $30,00'], codigo: `cod${++nc}` }; }; crecea.confirmar = (a) => { hechos.push(a.codigo); return { resultado: 'Venta n.º 5 registrada.' }; };
+  await manda(msj('yo', 'vendi 2 s88 por zinli')); await pasa(2e3); assert.deepEqual(pedido, { productos: [{ producto: 'AUDIFONOS S88', cantidad: 2 }], pagos: [{ metodo: 'zinli' }] }); assert.match(enviados[0][1], /Total: \$30,00[\s\S]*Responde SÍ o NO/); assert.equal(hechos.length, 0);
+  await manda(msj('yo', 'Sí!')); await pasa(2e3); assert.deepEqual(hechos, ['cod1']); assert.match(enviados[1][1], /Listo\. Venta n\.º 5/); await manda(msj('yo', 'no')); await pasa(2e3); assert.equal(hechos.length, 1);
+  // Un «sí» escrito antes de ver el resumen no guarda nada; el siguiente, sí.
+  await manda(msj('yo', 'vendi 2 s88 por zinli')); await manda(msj('yo', 'sí')); await pasa(5e3); assert.equal(hechos.length, 1); assert.match(enviados.at(-1)[1], /antes de que vieras/); await manda(msj('yo', 'ok')); await pasa(2e3); assert.equal(hechos.length, 1);
+  await manda(msj('yo', 'vendi 2 s88 por zinli')); await pasa(2e3); await manda(msj('yo', 'si')); await pasa(2e3); assert.equal(hechos.length, 2);
+  // Sin resumen entregado no hay nada que confirmar, y un dueño retirado pierde el permiso al momento.
+  falla = 4; await manda(msj('yo', 'vendi 2 s88 por zinli')); await pasa(9e5); falla = 0; await manda(msj('yo', 'si')); await pasa(2e3); assert.equal(hechos.length, 2);
+  await manda(msj('yo', 'vendi 2 s88 por zinli')); await pasa(2e3); await manda(msj('yo', 'si')); const ds = env.DUENOS; env.DUENOS = '1'; await pasa(2e3); assert.equal(hechos.length, 2); env.DUENOS = ds;
+  await enciende(); ia = async (o) => { assert.match(o.messages[0].content, /Atiendes el WhatsApp/); return bien('Hola'); }; await manda(msj('c', 'sí')); await manda(msj('c', 'vendi 2 s88')); await pasa(6e4); assert.equal(hechos.length, 2);
+});
+test('borra la conversación a los siete días sin movimiento', async () => { await enciende(); await manda(msj('c', 'hola')); await pasa(TIEMPOS.guarda + 6e5); assert.equal(chats.get('c').storage.m.size, 0); });
+test('muchos mensajes seguidos: ni se pierden ni se repiten', async () => {
+  await enciende(); const a = msj('c', 'primero'); await manda(a); await pasa(6e4); for (let i = 0; i < 30; i++) await manda(msj('c', `m${i}`)); await pasa(6e4); const k = enviados.length; await manda(a); await pasa(6e4); assert.equal(enviados.length, k);
+  enviados = []; await manda(msj('yo', 'estado')); for (let i = 0; i < 29; i++) await manda(msj('yo', 'estado')); await pasa(6e4); assert.equal(enviados.length, 30);
+});
+test('si el envío falla y llega otro mensaje, repite el mismo con su clave y luego contesta lo nuevo', async () => {
+  await enciende(); let k = 0; ia = async () => bien(`v${++k}`); const claves = [], f = globalThis.fetch; let una = true;
+  globalThis.fetch = async (u, o) => { if (u.endsWith('/messages')) { claves.push(o.headers['idempotency-key']); if (una) { una = false; await manda(msj('c', 'otro')); throw new Error('corte'); } } return f(u, o); };
+  await manda(msj('c', 'hola')); await pasa(6e5); assert.equal(claves[0], claves[1]); assert.deepEqual(enviados.map((x) => x[1]), ['v1', 'v2']);
+});
+test('si alguien atendió con el bot apagado, al encenderlo respeta las dos horas', async () => {
+  await manda(nuestro('c', 'hola')); await enciende(); await pasa(TIEMPOS.dentro + 6e4); await manda(msj('c', 'ok')); await pasa(6e5); assert.equal(enviados.length, 0);
+});
+test('un dueño retirado no recibe avisos de clientes', async () => {
+  await enciende(); env.DUENOS = '1'; ia = async () => bien('Ya te confirman.', { persona: true }); await manda(msj('c', 'quiero')); await pasa(6e4); assert.deepEqual(enviados.map((x) => x[0]), ['c']);
+});
+test('si la IA deja la respuesta a medias, se le pide otra vez', async () => { await enciende(); let k = 0; ia = async () => (k++ ? bien('Hola') : '{"respuesta": "Ho'); await manda(msj('c', 'hola')); await pasa(2e4); assert.deepEqual([k, enviados.length], [2, 1]); });

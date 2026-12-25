@@ -950,7 +950,7 @@ function editarNegocio(foco) {
 }
 
 /* asistentes: cada conexión tiene su llave y se quita cuando se quiera */
-const ASISTENTES = ['Claude', 'Codex', 'Antigravity', 'Otro'];
+const ASISTENTES = ['Claude', 'Codex', 'Antigravity', 'WhatsApp', 'Otro'];
 async function asistentes() {
   const id = S.negocio.id; let cs;
   try { cs = await conNube((n) => n.conexiones(id)); if (!Array.isArray(cs)) error('Vuelve a entrar en tu cuenta.'); } catch (x) { return avisar(x.message); }
@@ -967,6 +967,7 @@ async function conectarAsistente(nombre) {
   const dato = (t, v) => h`<div class="copia"><span>${t}</span><code>${v}</code><button type="button" class="b" data-copia="${v}">Copiar</button></div>`;
   dialogo({
     titulo: `Conectar ${nombre === 'Otro' ? 'un asistente' : nombre}`, cuerpo: h`${orden ? h`<p>Copia esta orden, pégala en ${win ? 'PowerShell' : 'la terminal'} y pulsa Intro. Después cierra ${nombre} y vuelve a abrirlo.</p>${dato('Orden', orden)}`
+      : nombre === 'WhatsApp' ? h`<p>Pega esta llave cuando el activador del bot de WhatsApp te la pida.</p>${dato('Llave', llave)}`
       : h`<p>${nombre === 'Antigravity' ? 'En Antigravity abre Plugins, Installed, MCP Servers, pulsa + y después Custom. Pega la dirección y, en Other options, añade una cabecera con este nombre y este valor.' : 'Añade un servidor MCP remoto con esta dirección y esta cabecera.'}</p>${dato('Dirección', url)}${dato('Nombre de la cabecera', 'Authorization')}${dato('Valor de la cabecera', `Bearer ${llave}`)}`}<p class="gris">La llave solo se muestra ahora. Trátala como una contraseña: quien la tenga puede ver y anotar ventas de ${S.negocio.nombre}. Si se pierde, quítala y conecta otra vez.</p>`,
     pie: h`<button type="button" class="b" data-a="asistentes">Listo</button>`,
     alPintar: (f) => { f.addEventListener('click', async (e) => { const b = e.target.closest('[data-copia]'); if (!b) return; try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = 'Copiado'; } catch { getSelection().selectAllChildren(b.previousElementSibling); } }); },

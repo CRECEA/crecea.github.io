@@ -1,0 +1,18 @@
+{
+  // Bot de WhatsApp. Publicar: npx wrangler deploy -c whatsapp/wrangler.jsonc (después de conexion/).
+  // Secretos, los pone whatsapp/activar.mjs: ZERNIO, FIRMA, LLAVE (de Crecea → Asistentes) y DUENOS (números que anotan ventas).
+  "name": "crecea-whatsapp",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "ai": { "binding": "AI" },
+  "services": [{ "binding": "CRECEA", "service": "crecea-conexion" }],
+  "durable_objects": { "bindings": [{ "name": "CHAT", "class_name": "Chat" }, { "name": "TIENDA", "class_name": "Tienda" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Chat", "Tienda"] }],
+  "vars": {
+    "NOMBRE": "Tecnoding",
+    "CATALOGO": "https://wa.me/c/584129336961",
+    "WEB": "https://tecnoding.com",
+    "DATOS": "Tienda virtual de gadgets y tecnología en Barinas, Venezuela; por ahora sin local físico. Los precios son en dólares y también se recibe el pago en bolívares a la tasa BCV del día. Formas de pago: pago móvil, efectivo, Binance y Zinli; el efectivo no se acepta en envíos nacionales. Envíos nacionales por MRW, Tealca, Zoom y Domesa. Todos los productos tienen 7 días de garantía."
+  }
+}

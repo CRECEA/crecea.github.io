@@ -1,0 +1,156 @@
+// Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
+import { atiende, atiendeDueno } from './charla.js';
+import { plano } from '../app/logica.js';
+
+const S = 1e3, MIN = 60 * S, H = 60 * MIN;
+export const TIEMPOS = {
+  junta: 8 * S,         // espera por si el cliente sigue escribiendo
+  dentro: 15 * MIN,     // alguien de la tienda escribió en cualquier chat: el bot calla en todos
+  chat: 2 * H,          // alguien de la tienda escribió en este chat: es suyo
+  viejo: H,             // mensajes atrasados o del historial: no se contestan
+  guarda: 7 * 24 * H,   // conversación sin movimiento: se borra
+};
+const TOPE_DIA = 40, SOLO = { audio: '[nota de voz]', image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
+const cifras = (x) => String(x || '').replace(/\D/g, '');
+const obj = (espacio, nombre) => { const o = espacio.get(espacio.idFromName(nombre)); return async (ruta, d) => (await o.fetch(`https://x/${ruta}`, { method: 'POST', body: JSON.stringify(d || {}) })).json(); };
+const esDueno = (env, tel) => !!tel && (env.DUENOS || '').split(',').some((x) => cifras(x) === tel);
+const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
+const tienda = (env) => obj(env.TIENDA, 'tienda');
+
+async function firmado(crudo, firma, secreto) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  return /^[0-9a-f]{64}$/.test(firma) && crypto.subtle.verify('HMAC', k, Uint8Array.from(firma.match(/../g), (x) => parseInt(x, 16)), new TextEncoder().encode(crudo));
+}
+export default {
+  async fetch(p, env) {
+    if (p.method !== 'POST' || new URL(p.url).pathname !== '/zernio') return new Response('Bot de Crecea', { status: 404 });
+    if (!env.FIRMA) return new Response('Sin activar', { status: 503 });
+    const crudo = await p.text(); if (!(await firmado(crudo, p.headers.get('x-zernio-signature') || '', env.FIRMA))) return new Response('Firma no válida', { status: 401 });
+    const e = JSON.parse(crudo), m = e.message;
+    if (!['message.received', 'message.sent'].includes(e.event) || e.test || m?.platform !== 'whatsapp' || (env.CUENTA && e.account?.id !== env.CUENTA) || e.metadata?.standby) return new Response(null, { status: 200 });
+    await obj(env.CHAT, m.conversationId)('mensaje', e); return new Response(null, { status: 200 });
+  },
+};
+
+export class Tienda {
+  constructor(ctx, env) { this.s = ctx.storage; this.env = env; }
+  async fetch(p) {
+    const d = await p.json(), e = { encendido: false, humano: 0, duenos: {}, ...(await this.s.get('e')) };
+    if (d.humano) e.humano = Math.max(e.humano, d.humano);
+    if ('encendido' in d) e.encendido = d.encendido;
+    if (d.dueno) e.duenos[d.dueno.conv] = d.dueno;
+    if (Object.keys(d).length) await this.s.put('e', e);
+    return Response.json(e);
+  }
+}
+
+export class Chat {
+  constructor(ctx, env) { this.s = ctx.storage; this.env = env; }
+  async fetch(p) { await this.entra(await p.json()); return Response.json({}); }
+
+  async entra(e) {
+    const m = e.message, ts = Date.parse(m.sentAt), ahora = Date.now(); if (!(ahora - ts < TIEMPOS.viejo)) return;
+    const sale = m.direction === 'outgoing', humano = sale && (m.source === 'whatsapp_business_app' || m.sentVia === 'human'); if (sale && !humano) return;
+    const tel = cifras(sale ? e.conversation?.participantId : m.sender.phoneNumber || m.sender.id), dueno = esDueno(this.env, tel);
+    // Que alguien de la tienda escriba en cualquier chat calla al bot en todos.
+    const t = await tienda(this.env)('estado', humano ? { humano: ts } : dueno ? { dueno: { conv: m.conversationId, cuenta: e.account.id, tel, ts } } : {});
+    const vistos = (await this.s.get('vistos')) || []; if (vistos.includes(m.platformMessageId)) return; await this.s.put('vistos', [...vistos, m.platformMessageId].slice(-400));
+    if (sale && !dueno) await this.s.put({ humano: ts, pend: [], salida: null });
+    // Apagado no se guarda lo que escriben los clientes; solo que alguien de la tienda los atendió.
+    if (!dueno && !t.encendido) return this.s.setAlarm(ahora + TIEMPOS.guarda);
+    const tipo = m.attachments?.[0]?.type, texto = [m.text?.trim().slice(0, 1500), tipo && (SOLO[tipo] || SOLO.file), e.metadata?.referredProduct && '[pregunta por un producto del catálogo que no puedes ver: pregunta cuál es]'].filter(Boolean).join(' ') || '[mensaje sin texto]';
+    const charla = [...((await this.s.get('charla')) || []), { id: m.platformMessageId, de: sale ? 'tienda' : 'cliente', t: texto, ts }]; await this.s.put('charla', charla.slice(-24));
+    if (sale && dueno) return;
+    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto });
+    await this.s.put({ pend, conv: { id: m.conversationId, cuenta: e.account.id, nombre: m.sender?.name && !sale ? m.sender.name : e.conversation?.participantName || '', tel, dueno } });
+    await this.s.setAlarm(!pend.length ? ahora + TIEMPOS.guarda : dueno ? ahora + S : Math.min(ahora + TIEMPOS.junta, pend[0].ts + 5 * TIEMPOS.junta));
+  }
+
+  async alarm() {
+    const pend = (await this.s.get('pend')) || [], conv = await this.s.get('conv');
+    if (!pend.length || !conv) { const u = ((await this.s.get('charla')) || []).at(-1)?.ts || 0; return Date.now() - u >= TIEMPOS.guarda - MIN ? this.s.deleteAll() : this.s.setAlarm(u + TIEMPOS.guarda); }
+    if (conv.dueno && !esDueno(this.env, conv.tel)) return this.quita(pend);
+    try { await (conv.dueno ? this.alDueno(conv, pend) : this.alCliente(conv, pend)); }
+    catch (x) {
+      console.error(x?.message); const n = ((await this.s.get('intentos')) || 0) + 1;
+      if (n < 4) { await this.s.put('intentos', n); return this.s.setAlarm(Date.now() + n * MIN); }
+      await this.quita(pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
+    }
+  }
+  // Quita solo lo atendido: si llegó algo nuevo mientras tanto, sigue pendiente.
+  async quita(hechos) {
+    const quedan = ((await this.s.get('pend')) || []).filter((x) => !hechos.some((h) => h.id === x.id)); await this.s.put('pend', quedan); await this.s.delete(['salida', 'intentos']);
+    await this.s.setAlarm(Date.now() + (quedan.length ? S : TIEMPOS.guarda));
+  }
+  async anota(t) { await this.s.put('charla', [...((await this.s.get('charla')) || []), { id: crypto.randomUUID(), de: 'tienda', t, ts: Date.now() }].slice(-24)); }
+
+  async alCliente(conv, pend) {
+    const t = await tienda(this.env)('estado'); if (!t.encendido) return this.quita(pend);
+    const libre = t.humano + TIEMPOS.dentro; if (libre > Date.now()) return this.s.setAlarm(libre + S);
+    const dia = Math.floor(Date.now() / 864e5), h = (await this.s.get('hoy')) || {}, n = h.dia === dia ? h.n : 0; if (n >= TOPE_DIA) return this.quita(pend);
+    // Un envío que ya se intentó se repite igual, con su misma clave: pudo haber llegado. Si no se intentó y el cliente siguió escribiendo, se piensa otra vez.
+    let sal = await this.s.get('salida'); if (sal && !sal.intentada && !mismos(sal.para, pend)) sal = null;
+    if (!sal) {
+      const ps = await this.productos(), r = await atiende(this.env.AI, this.env, ps, (await this.s.get('charla')).slice(-16));
+      // Mientras pensaba pudo escribir el cliente o alguien de la tienda: entonces esto ya no vale.
+      if (!mismos((await this.s.get('pend')) || [], pend)) return;
+      sal = { ...r, clave: crypto.randomUUID(), para: pend }; await this.s.put('salida', sal);
+    }
+    if (sal.texto) {
+      if (!sal.persona) await this.zernio(`${conv.id}/typing`, { accountId: conv.cuenta }).catch(() => {});
+      await new Promise((ok) => setTimeout(ok, this.env.SIN_PAUSA ? 0 : Math.min(1500 + sal.texto.length * 25, 6000)));
+      const y = await tienda(this.env)('estado'), z = await this.s.get('salida'); if (z?.clave !== sal.clave || (!sal.intentada && !mismos((await this.s.get('pend')) || [], pend))) return;
+      if (!y.encendido || y.humano + TIEMPOS.dentro > Date.now()) return this.s.setAlarm(Date.now() + S);
+      await this.s.put('salida', { ...sal, intentada: true });
+      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto); await this.s.put('hoy', { dia, n: n + 1 });
+    }
+    await this.quita(sal.para); if (sal.persona) await this.avisa(conv, 'Te necesita').catch((x) => console.error(x?.message));
+  }
+
+
+  async alDueno(conv, pend) {
+    const p = pend[0], hilo = [...((await this.s.get('charla')) || []).filter((x) => x.id !== p.id && x.ts <= p.m), { id: p.id, de: 'cliente', t: p.t, ts: p.m }];
+    let sal = await this.s.get('salida');
+    if (!sal) {
+      const texto = p.t, orden = plano(texto).replace(/[^\p{L}\p{N} ]/gu, '').trim(), guardada = await this.s.get('propuesta'),
+        // WhatsApp da la hora en segundos: un «sí» solo vale si se escribió después de recibir el resumen.
+        prop = guardada && p.m >= Math.floor(guardada.vista / S) * S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto);
+      let r;
+      if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', propuesta: prop }; }
+      else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', propuesta: prop }; }
+      else if (guardada && !prop) r = { texto: 'Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si lo guardo: SÍ o NO.', conserva: true };
+      else if (orden === 'estado') { const t = await tienda(this.env)('estado'); r = { texto: `Clientes: ${t.encendido ? 'encendido' : 'apagado'}.${t.humano + TIEMPOS.dentro > Date.now() ? ' Ahora mismo callado porque alguien de ustedes escribió hace poco.' : ''}`, propuesta: prop }; }
+      else if (prueba) {
+        const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto.slice(prueba[0].length) || 'Hola', ts: Date.now() }], a = await atiende(this.env.AI, this.env, await this.productos(), ens);
+        await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); r = { texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`, propuesta: prop };
+      } else {
+        // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
+        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop);
+      }
+      sal = { ...r, clave: crypto.randomUUID() }; await this.s.put({ salida: sal, ...(r.cierra && { corte: Date.now() }) });
+      // La propuesta nueva no se puede confirmar hasta que su resumen se haya entregado.
+      if (!r.conserva && r.propuesta !== guardada?.codigo) await this.s.delete('propuesta');
+    }
+    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto);
+    if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now() });
+    await this.quita([p]);
+  }
+
+  // WhatsApp solo deja escribir a quien escribió en las últimas 24 horas: avisa a los dueños que lo hicieron.
+  async avisa(conv, motivo) {
+    if (Date.now() - ((await this.s.get('aviso')) || 0) < 2 * H) return;
+    const { duenos } = await tienda(this.env)('estado'), u = ((await this.s.get('charla')) || []).filter((x) => x.de === 'cliente').at(-1)?.t || '';
+    for (const d of Object.values(duenos)) if (esDueno(this.env, d.tel) && Date.now() - d.ts < 23 * H) await this.zernio(`${d.conv}/messages`, { accountId: d.cuenta, message: `${motivo}: ${conv.nombre || 'un cliente'}${conv.tel ? ` (+${conv.tel})` : ''}\n«${u.slice(0, 200)}»` });
+    await this.s.put('aviso', Date.now());
+  }
+  async productos() { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); return n.productos; }
+  async crecea(name, a) {
+    const r = await this.env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${this.env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
+    if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
+    const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
+  }
+  async zernio(ruta, d, clave) {
+    const r = await fetch(`https://zernio.com/api/v1/inbox/conversations/${ruta}`, { method: 'POST', headers: { authorization: `Bearer ${this.env.ZERNIO}`, 'content-type': 'application/json', ...(clave && { 'idempotency-key': clave }) }, body: JSON.stringify(d), signal: AbortSignal.timeout(20 * S) });
+    if (!r.ok) throw new Error(`Zernio ${r.status} ${(await r.text()).slice(0, 200)}`);
+  }
+}
