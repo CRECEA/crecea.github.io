@@ -61,10 +61,11 @@ test('avisa a los dueños cuando hace falta una persona', async () => {
 });
 test('no deja salir precios, enlaces, bolívares ni existencias inventadas', async () => {
   const v = (t, m) => reparo(bien(t, m), PS, env), s88 = { productos: [1] };
-  for (const t of ['Están en {precio 1} y tienes 7 días', `Mira ${CAT}.`, 'También en t.com', 'El S88 está disponible', 'Por el momento no hay HW9, pero está el S88 en {precio 1}']) assert.equal(v(t, s88), null, t);
+  for (const t of ['Los S88 están en {precio 1} y tienes 7 días', `Mira ${CAT}.`, 'También en t.com', 'El S88 está disponible', 'Por el momento no hay HW9, pero está el S88 en {precio 1}']) assert.equal(v(t, s88), null, t);
   for (const t of ['Te los dejo en $1', 'Cuesta 15$', 'Son 10 dólares', 'Serían Bs 6.000', 'Son 6000 bolívares', 'Son VES 6000', 'Cuestan 15,00', 'Son {precio}']) assert.match(v(t, s88), /precio|cifra/, t);
   for (const t of ['Mira https://malo.com/x', 'Entra en malo.com/x']) assert.match(v(t), /enlace/); for (const t of ['Quedan 4 disponibles', 'En stock: 99', 'Tengo 3 unidades']) assert.match(v(t, s88), /unidades/, t);
   assert.match(v('El HW9 en {precio 2}'), /AGOTADO/); assert.match(v('Tenemos S88 y HW9', { productos: [1, 2] }), /AGOTADO/); assert.match(v('Tenemos el HW9'), /AGOTADO/); assert.match(v('x', { productos: [9] }), /lista/); assert.match(v('Paga al 0412 1234567'), /teléfonos/);
+  for (const t of ['El S88 cuesta 10', 'Los S88 te salen en 10 cada uno', 'Son diez dólares', 'Los S88 los tenemos en 12.']) assert.match(v(t, s88) || '', /cifra/, t); assert.match(v('Tenemos el HW9, no te preocupes'), /AGOTADO/); assert.match(v('No hay S88 rojos, pero tenemos el HW9'), /AGOTADO/); assert.equal(v('Los S88 vienen en 3 colores y es un cable 4 en 1', s88), null);
   await enciende(); ia = async () => bien('A $1', s88); await manda(msj('c', 'a $1?')); await pasa(6e4); assert.equal(enviados[0][1], 'Déjame confirmarlo y te escribo por aquí.');
   ia = async () => bien('Los s88 están en {precio 1}.', s88); await manda(msj('d', 'precio?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $15.'));
 });
@@ -101,3 +102,17 @@ test('un dueño retirado no recibe avisos de clientes', async () => {
   await enciende(); env.DUENOS = '1'; ia = async () => bien('Ya te confirman.', { persona: true }); await manda(msj('c', 'quiero')); await pasa(6e4); assert.deepEqual(enviados.map((x) => x[0]), ['c']);
 });
 test('si la IA deja la respuesta a medias, se le pide otra vez', async () => { await enciende(); let k = 0; ia = async () => (k++ ? bien('Hola') : '{"respuesta": "Ho'); await manda(msj('c', 'hola')); await pasa(2e4); assert.deepEqual([k, enviados.length], [2, 1]); });
+test('el precio siempre es el del producto que se nombra', () => {
+  const ps = ['AUDIFONOS S88', 'AUDIFONOS S99 PRO', 'AUDIFONOS S88 PRO', 'RELOJ T900 ULTRA', 'RELOJ HW9 MINI', 'PROYECTOR ASTRONAUTA'].map((nombre, i) => ({ nombre, precio: `$${i + 10},00`, quedan: i === 4 ? 0 : 3 })), v = (t) => reparo(bien(t), ps, env);
+  for (const t of ['Los audífonos S88 están en {precio 1} y los S99 Pro en {precio 2}', 'Por el momento no tenemos el reloj HW9 Mini, pero sí el T900 Ultra, en {precio 4}', 'Tenemos relojes desde {precio 4}', 'Un proyector astronauta, muy bonito, en {precio 6}. ¿Te gusta?', 'Por {precio 6} te llevas el proyector astronauta', 'El HW9 Mini es buenísimo. Por el momento no nos queda']) assert.equal(v(t), null, t);
+  for (const t of ['Los audífonos S88 están en {precio 2}', 'Los S88 en {precio 2} y los S99 Pro en {precio 1}', 'Los audífonos S88 están en {precio 3}', 'El reloj T900 Ultra está en {precio 6}', 'Están en {precio 1}']) assert.match(v(t) || '', /nombre completo/, t);
+});
+test('una intervención atrasada no acorta el silencio de otra más reciente', async () => {
+  const antes = () => ({ sentAt: new Date(reloj - 90 * 6e4).toISOString() });
+  await enciende(); await manda(nuestro('c', 'ahora')); await manda(nuestro('c', 'antes', antes())); await pasa(6e6); await manda(msj('c', 'hola')); await pasa(6e4); assert.equal(enviados.length, 0);
+  await manda(nuestro('d', 'antes', antes())); await manda(msj('d', 'hola')); await pasa(6e4); assert.equal(enviados.length, 0);
+});
+test('si un mensaje del dueño falla, se atiende el siguiente; y un dueño retirado no arrastra su charla', async () => {
+  await enciende(); falla = 4; await manda(msj('yo', 'estado')); await manda(msj('yo', 'estado')); await pasa(2e6); assert.equal(enviados.length, 1);
+  env.DUENOS = '1'; let visto; ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content); return bien('Hola'); }; await manda(msj('yo', 'buenas')); await pasa(6e4); assert.deepEqual(visto, ['buenas']);
+});

@@ -49,13 +49,15 @@ export class Chat {
   async fetch(p) { await this.entra(await p.json()); return Response.json({}); }
 
   async entra(e) {
-    const m = e.message, ts = Date.parse(m.sentAt), ahora = Date.now(); if (!(ahora - ts < TIEMPOS.viejo)) return;
-    const sale = m.direction === 'outgoing', humano = sale && (m.source === 'whatsapp_business_app' || m.sentVia === 'human'); if (sale && !humano) return;
+    const m = e.message, ts = Date.parse(m.sentAt), ahora = Date.now(), sale = m.direction === 'outgoing'; if (!(ahora - ts < (sale ? TIEMPOS.chat : TIEMPOS.viejo))) return;
+    const humano = sale && (m.source === 'whatsapp_business_app' || m.sentVia === 'human'); if (sale && !humano) return;
     const tel = cifras(sale ? e.conversation?.participantId : m.sender.phoneNumber || m.sender.id), dueno = esDueno(this.env, tel);
     // Que alguien de la tienda escriba en cualquier chat calla al bot en todos.
     const t = await tienda(this.env)('estado', humano ? { humano: ts } : dueno ? { dueno: { conv: m.conversationId, cuenta: e.account.id, tel, ts } } : {});
     const vistos = (await this.s.get('vistos')) || []; if (vistos.includes(m.platformMessageId)) return; await this.s.put('vistos', [...vistos, m.platformMessageId].slice(-400));
-    if (sale && !dueno) await this.s.put({ humano: ts, pend: [], salida: null });
+    // Si el número dejó de ser (o pasó a ser) de un dueño, no arrastra nada de lo anterior.
+    if (((await this.s.get('conv')) || { dueno }).dueno !== dueno) await this.olvida();
+    if (sale && !dueno) await this.s.put({ humano: Math.max((await this.s.get('humano')) || 0, ts), pend: [], salida: null });
     // Apagado no se guarda lo que escriben los clientes; solo que alguien de la tienda los atendió.
     if (!dueno && !t.encendido) return this.s.setAlarm(ahora + TIEMPOS.guarda);
     const tipo = m.attachments?.[0]?.type, texto = [m.text?.trim().slice(0, 1500), tipo && (SOLO[tipo] || SOLO.file), e.metadata?.referredProduct && '[pregunta por un producto del catálogo que no puedes ver: pregunta cuál es]'].filter(Boolean).join(' ') || '[mensaje sin texto]';
@@ -69,14 +71,16 @@ export class Chat {
   async alarm() {
     const pend = (await this.s.get('pend')) || [], conv = await this.s.get('conv');
     if (!pend.length || !conv) { const u = ((await this.s.get('charla')) || []).at(-1)?.ts || 0; return Date.now() - u >= TIEMPOS.guarda - MIN ? this.s.deleteAll() : this.s.setAlarm(u + TIEMPOS.guarda); }
-    if (conv.dueno && !esDueno(this.env, conv.tel)) return this.quita(pend);
+    if (conv.dueno && !esDueno(this.env, conv.tel)) return this.olvida();
     try { await (conv.dueno ? this.alDueno(conv, pend) : this.alCliente(conv, pend)); }
     catch (x) {
       console.error(x?.message); const n = ((await this.s.get('intentos')) || 0) + 1;
       if (n < 4) { await this.s.put('intentos', n); return this.s.setAlarm(Date.now() + n * MIN); }
-      await this.quita(pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
+      // A un dueño se le atiende mensaje por mensaje: se descarta solo el que falló.
+      await this.quita(conv.dueno ? pend.slice(0, 1) : pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
     }
   }
+  olvida() { return this.s.delete(['charla', 'pend', 'salida', 'propuesta', 'ensayo', 'corte', 'intentos', 'conv']); }
   // Quita solo lo atendido: si llegó algo nuevo mientras tanto, sigue pendiente.
   async quita(hechos) {
     const quedan = ((await this.s.get('pend')) || []).filter((x) => !hechos.some((h) => h.id === x.id)); await this.s.put('pend', quedan); await this.s.delete(['salida', 'intentos']);
@@ -114,7 +118,7 @@ export class Chat {
     if (!sal) {
       const texto = p.t, orden = plano(texto).replace(/[^\p{L}\p{N} ]/gu, '').trim(), guardada = await this.s.get('propuesta'),
         // WhatsApp da la hora en segundos: un «sí» solo vale si se escribió después de recibir el resumen.
-        prop = guardada && p.m >= Math.floor(guardada.vista / S) * S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto);
+        prop = guardada && p.m >= Math.floor(guardada.vista / S) * S + S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto);
       let r;
       if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', propuesta: prop }; }
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', propuesta: prop }; }
