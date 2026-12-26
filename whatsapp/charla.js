@@ -4,14 +4,14 @@ import { plano, verTasa } from '../app/logica.js';
 const MODELO = '@cf/google/gemma-4-26b-a4b-it';
 const horaVE = (t) => new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', weekday: 'long', hour: 'numeric', minute: '2-digit' });
 const fechaVE = (t) => new Date(t - 4 * 36e5).toISOString().slice(0, 10);
-async function piensa(ia, system, charla, nombre, schema, otra = true) {
+export async function piensa(ia, system, charla, nombre, schema, otra = true, max = 900) {
   const s = await ia.run(MODELO, { messages: [{ role: 'system', content: `${system}\n\nResponde con JSON compacto, sin espacios ni saltos de línea fuera de los textos.` }, ...charla.map((x) => ({ role: x.de === 'tienda' ? 'assistant' : 'user', content: x.t }))],
-    response_format: { type: 'json_schema', json_schema: { name: nombre, strict: true, schema } }, chat_template_kwargs: { enable_thinking: false }, temperature: 0.4, max_completion_tokens: 900 });
+    response_format: { type: 'json_schema', json_schema: { name: nombre, strict: true, schema } }, chat_template_kwargs: { enable_thinking: false }, temperature: 0.4, max_completion_tokens: max });
   const t = s.choices?.[0]?.message?.content ?? s.response; if (typeof t !== 'string') return t;
   // Alguna vez la IA deja el JSON a medias: se le pide de nuevo una sola vez.
-  try { return JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (x) { if (otra) return piensa(ia, system, charla, nombre, schema, false); throw x; }
+  try { return JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (x) { if (otra) return piensa(ia, system, charla, nombre, schema, false, max); throw x; }
 }
-const obj = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties }), txt = { type: 'string' }, si = { type: 'boolean' }, nada = (type) => ({ type: [type, 'null'] });
+export const obj = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties }), txt = { type: 'string' }; const si = { type: 'boolean' }, nada = (type) => ({ type: [type, 'null'] });
 
 // Pide ver algo. «[imagen]» es una foto que mandó el cliente, no una petición.
 const PIDE_FOTOS = /\bfotos?\b|fotograf|im[aá]gen|\bv[ií]deos?\b|mu[eé]str|ens[eé][ñn]a(?:me|r)|\bver(?:l[oa]s?)\b|c[oó]mo (?:es|son|se ven?)\b(?!.*(?:pag|env[ií]|entreg|garant|compr|pedido|horario|direcci|ubica|apart|cambio|funciona))/i, pideVer = (t) => PIDE_FOTOS.test(t.replace(/\[[^\]]*\]/g, ' '));
@@ -229,6 +229,10 @@ Cuando un cliente pregunta algo que no sé, te lo pregunto por aquí:
 • Desliza mi mensaje, escribe la respuesta y se la doy
 • «preguntas» te muestra las que faltan por contestar
 • «aprende 3» guarda esa respuesta para otros clientes
+
+Aprender de los chats que ya atendieron:
+• «aprender de los chats» y te propongo respuestas
+• «propuestas» te muestra las que faltan por aprobar
 
 Clientes:
 • «/cliente» para hablarme como un cliente y «/admin» para volver

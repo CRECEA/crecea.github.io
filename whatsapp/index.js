@@ -1,5 +1,6 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
 import { anotadas, atiende, atiendeDueno, transmite } from './charla.js';
+import { Estudio, deEstudio } from './estudio.js';
 import { escucha, VOZ } from './voz.js';
 import { plano, usd, bs, usdABs, verTasa } from '../app/logica.js';
 
@@ -52,9 +53,11 @@ export default {
 };
 
 export class Tienda {
-  constructor(ctx, env) { this.s = ctx.storage; this.env = env; }
+  constructor(ctx, env) { this.s = ctx.storage; this.env = env; this.estudio = new Estudio(ctx.storage, env); }
+  // Los chats pasados se leen en un objeto aparte, «estudio», para no estorbar al que atiende.
+  alarm() { return this.estudio.alarm(); }
   async fetch(p) {
-    const d = await p.json(); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
+    const d = await p.json(); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
     const e = { encendido: false, humano: 0, duenos: {}, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
     if ('encendido' in d) e.encendido = d.encendido;
@@ -208,6 +211,7 @@ export class Chat {
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
       else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { ...t, cierra: true }; }
       else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
+      else if ((r = await deEstudio((d) => obj(this.env.TIENDA, 'estudio')('estudio', d), (d) => obj(this.env.TIENDA, 'tienda')('saber', d), { conv: conv.id, cuenta: conv.cuenta, clave: p.id }, texto, orden))) { /* Hablaba de los chats pasados o de sus propuestas. */ }
       else if ((r = await this.deConsulta(p, texto, orden))) { /* Era la respuesta a una pregunta de un cliente. */ }
       else if (guardada && p.voz && acepta) r = { texto: `Para ${guardada.anula ? 'anular' : 'guardar'} la venta necesito que me lo escribas: SÍ.`, conserva: true };
       else if (dictado && acepta && !repite) r = { texto: 'Por seguridad, eso confírmalo por escrito. Mándamelo otra vez y después escribe SÍ.', conserva: true };
@@ -242,7 +246,7 @@ export class Chat {
       } catch (e) { if (!/^Zernio 4(?!09|29)/.test(e?.message)) throw e; console.error(e.message); await tienda(this.env)('consulta', { suelta: x.n }); sal.texto = `${sal.texto}WhatsApp no me dejó responderle a ${quien}. Escríbele tú desde el teléfono de la tienda.`; }
       delete sal.cliente; await this.s.put('salida', sal);
     }
-    await this.envia(conv, sal);
+    await this.envia(conv, sal); if (sal.propuestas?.length) await obj(this.env.TIENDA, 'estudio')('estudio', { vistas: sal.propuestas, de: conv.id });
     for (const x of sal.tarde || []) try { const r = await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: pregunta(x) }, `q-${x.clave}-${conv.tel}`); await tienda(this.env)('consulta', { avisada: { n: x.n, id: r?.data?.messageId } }); } catch (e) { console.error(e?.message); }
     if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now(), anula: !!sal.anula });
     if (sal.dictado) await this.s.put('dictado', { t: sal.dictado, vista: Date.now() });
