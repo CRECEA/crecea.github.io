@@ -404,3 +404,22 @@ test('el precio del delivery se consulta cuando ya se sabe la zona y el producto
   for (const [t, q] of [['Lo consulto y te aviso. ¿Qué otro producto te gustaría llevar?', '¿Cuánto cuesta el delivery al centro? Lleva unos S88'], ['Lo consulto y te aviso. ¿En qué zona estás?', '¿Hacen delivery los domingos?'], ['Lo consulto y te aviso. ¿Cuál es tu dirección exacta?', '¿Cuánto cuesta el delivery? Zona: Alto Barinas. Lleva un T900'], ['Lo consulto y te aviso. ¿En qué zona estás?', '¿Cuánto cuesta el delivery por Alto Barinas para el T900?'], ['Lo consulto y te aviso. ¿Qué modelo de cargador te gustaría ver?', '¿Cuánto cuesta el delivery a Palma de Oro? Lleva unos S88'], ['Lo consulto y te aviso. ¿Qué otra lámpara y cuál te gustaría ver?', '¿Cuánto cuesta el delivery a Alto Barinas? Lleva la lámpara de nube']]) assert.equal((await va(t, q)).length, 2, q);
   ia = async () => bien('Claro, lo consulto y te aviso, dame un momento. ¿Es para regalo?', { consulta: '¿Cuánto cuesta el delivery a Alto Barinas? Lleva unos S88' }); await manda(msj('c', 'a alto barinas, unos s88')); await pasa(6e4); assert.match(enviados.at(-1)[1], /delivery a Alto Barinas\? Lleva unos S88/); assert.equal(enviados.at(-1)[0], 'yo');
 });
+test('sin cupo de IA no se queda callado y contesta lo pendiente cuando vuelve', async () => {
+  const nada = async () => { throw new Error('4006: you have used up your daily free allocation of 10,000 neurons'); }, de = (c) => enviados.filter((x) => x[0] === c).map((x) => x[1]);
+  reloj = Date.parse('2027-01-15T18:17:00-04:00'); await enciende(); ia = nada; await manda(msj('c', 'que precio el delivery?')); await pasa(6e4);
+  assert.equal(de('c').length, 1); assert.match(de('c')[0], /un momento/); assert.equal(de('yo').length, 1); assert.match(de('yo')[0], /cupo[^]*Ana[^]*delivery/);
+  await manda(msj('c', 'Hola?')); await pasa(36e5); assert.equal(de('c').length, 1); assert.equal(de('yo').length, 1);
+  let visto; ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content).join('|'); return bien('¿Para qué zona sería?'); }; await pasa(36e5); assert.deepEqual(de('c').slice(1), ['¿Para qué zona sería?']); assert.match(visto, /delivery[^]*Hola/);
+  // Si alguien de la tienda ya le contestó, no repite.
+  ia = nada; await manda(msj('z', 'hola')); await pasa(6e4); await manda(nuestro('z', 'Ya te atiendo')); ia = async () => bien('Hola'); await pasa(26 * 36e5); assert.equal(de('z').length, 1);
+  // A un dueño se lo dice en el momento, también probando como cliente.
+  enviados = []; await manda(msj('yo', '/cliente')); await pasa(2e3); ia = nada; await manda(msj('yo', 'Hola, que precio el delivery?')); await pasa(6e4); assert.equal(de('yo').length, 2); assert.match(de('yo')[1], /cupo gratis de IA[^]*8:00/);
+  // La orden que viene detrás de una consulta sí se cumple.
+  enviados = []; await manda(msj('yo', 'y los relojes?')); await manda(msj('yo', 'apagar clientes')); await pasa(6e4); assert.match(de('yo').join('|'), /cupo gratis[^]*Clientes apagado/); await enciende();
+  // Si WhatsApp falla, se repite solo lo que faltó y no se pierde la pregunta.
+  ia = nada; reloj = Date.parse('2027-01-20T12:00:00-04:00'); await enciende(); await manda(msj('w', 'hay lámparas?')); falla = 3; await pasa(20 * 6e4); assert.equal(de('w').length, 1); assert.equal(de('yo').length, 1);
+  await manda(msj('v', 'hay cables?')); falla = 99; await pasa(36e5); falla = 0; assert.equal(de('v').length, 0); ia = async () => bien('Claro, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual([de('v'), de('w').slice(1)], [['Claro, ¿cuál buscas?'], ['Claro, ¿cuál buscas?']]);
+  // Si se hizo de noche mientras pensaba, manda el horario de noche.
+  env.NOCHE = '22-8'; reloj = Date.parse('2027-01-21T21:59:45-04:00'); await enciende(); ia = async () => { reloj = Date.parse('2027-01-21T22:00:05-04:00'); return nada(); }; await manda(msj('u', 'hola')); await pasa(12e4); assert.equal(de('u').length, 1); assert.match(de('u')[0], /fuera de horario/);
+  ia = async () => bien('Buen día, ¿qué buscas?'); await pasa(11 * 36e5); assert.deepEqual(de('u').slice(1), ['Buen día, ¿qué buscas?']);
+});

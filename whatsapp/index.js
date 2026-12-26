@@ -16,6 +16,9 @@ export const TIEMPOS = {
 };
 const TOPE_DIA = 40, SOLO = { audio: VOZ, image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
 // Mientras la tienda duerme (NOCHE, «22-8») el bot solo avisa de que está fuera de horario; a la hora de abrir contesta lo que nadie haya contestado.
+// Cloudflare da 10.000 neuronas gratis al día, que vuelven a medianoche UTC (8 p. m. en Venezuela).
+const SIN_CUPO = /\b4006\b|daily free allocation/i;
+const ESPERA = 'Gracias por escribirnos. Danos un momento y te respondemos por aquí. ¿Hay algo más que quieras consultarnos?';
 const FUERA = '¡Hola! Gracias por escribirnos. Por ahora estamos fuera de horario laboral, pero te responderemos con la brevedad posible. ¿Hay algo más que quieras dejarnos anotado?';
 // Devuelve null de día y, de noche, cuál noche es y cuándo se abre. Venezuela va siempre cuatro horas por detrás de UTC.
 export function noche(env, t = Date.now()) {
@@ -133,6 +136,7 @@ export class Chat {
     if (conv.dueno && !esDueno(this.env, conv.tel)) return this.olvida();
     try { await (conv.dueno ? this.alDueno(conv, pend) : this.alCliente(conv, pend)); }
     catch (x) {
+      if (SIN_CUPO.test(x?.message)) try { return await this.sinCupo(conv, pend); } catch (y) { x = y; }
       console.error(x?.message); const n = ((await this.s.get('intentos')) || 0) + 1;
       if (n < 4) { await this.s.put('intentos', n); return this.s.setAlarm(Date.now() + n * MIN); }
       // A un dueño se le atiende mensaje por mensaje: se descarta solo el que falló.
@@ -195,6 +199,24 @@ export class Chat {
     // La pregunta queda guardada antes de dar el mensaje por atendido: si falla, se reintenta.
     if (sal.consulta) await this.pregunta(conv, sal);
     await this.quita(sal.para); if (sal.persona && !sal.consulta) await this.avisa(conv, 'Te necesita').catch((x) => console.error(x?.message));
+  }
+
+  // Sin cupo de IA no se queda callado: lo dice, avisa a la tienda y contesta lo pendiente cuando vuelve.
+  async sinCupo(conv, pend) {
+    const dia = Math.floor(Date.now() / (24 * H)), hoy = ((await this.s.get('pend')) || []).filter((x) => pend.some((y) => y.id === x.id)); if (!hoy.length) return;
+    if (conv.dueno) {
+      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: 'Se acabó el cupo gratis de IA de hoy, así que este mensaje no lo pude procesar y no anoté nada. Vuelve a las 8:00 p. m.; escríbemelo otra vez entonces.' }, `cupo-${hoy[0].id}`);
+      // Una orden que venga detrás no usa la IA: se atiende aparte.
+      const o = hoy.findIndex((x) => esOrden(x.t)); return this.quita(o > 0 ? hoy.slice(0, o) : hoy);
+    }
+    const t = await tienda(this.env)('estado'); if (!t.encendido || t.humano + TIEMPOS.dentro > Date.now() || noche(this.env)) return this.s.setAlarm(Date.now() + S);
+    // El texto y el aviso van por separado: si uno falla se repite solo ese, y lo que escribió el cliente sigue pendiente pase lo que pase.
+    const c = await this.s.get('cupo'), va = c?.dia === dia ? c : { dia, n: 0 };
+    if (!va.dicho) try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: ESPERA }, `cupo-${dia}-${conv.id}`); va.dicho = true; } catch (x) { console.error(x?.message); }
+    if (!va.avisado) va.avisado = !!(await this.aUno(t.duenos, `Se acabó el cupo gratis de IA de hoy y no pude contestarle a ${conv.nombre || 'un cliente'}${conv.tel ? ` (+${conv.tel})` : ''}\n«${hoy.map((x) => x.t).join(' ').slice(0, 300)}»\n\n${va.dicho ? 'Le pedí que espere un momento. ' : ''}Si a las 8:00 p. m. nadie le ha contestado, le contesto yo.`, `cupo-${dia}-${conv.id}`));
+    const otra = !(va.dicho && va.avisado) && ++va.n < 4; await this.s.put('cupo', va); await this.s.delete('intentos');
+    // Mientras avisaba pudo llegar otro mensaje o contestar alguien de la tienda, que ya dejaron puesta su alarma.
+    if (mismos((await this.s.get('pend')) || [], hoy)) await this.s.setAlarm(otra ? Date.now() + va.n * MIN : (dia + 1) * 24 * H + 2 * MIN + Math.floor(Math.random() * 5 * MIN));
   }
 
   // Una vez por noche le dice al cliente que está fuera de horario y se lo cuenta a la tienda. Lo que escribió queda pendiente hasta que abra.
