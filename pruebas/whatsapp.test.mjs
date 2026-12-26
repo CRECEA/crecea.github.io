@@ -154,3 +154,54 @@ test('dos productos que solo se distinguen por un + no comparten precio', async 
   env.PRECIOS = '{"Galaxy S24":500,"Galaxy S24+":650}'; crecea.buscar_productos = () => ({ productos: ['GALAXY S24', 'GALAXY S24+'].map((nombre, i) => ({ id: `g${i}`, nombre, precio: '$1,00', quedan: 1 })), metodos_de_pago: ['zinli'] });
   assert.match(await dile('inventario galaxy', { accion: 'productos', texto: 'galaxy' }), /S24: queda 1 · \$500 BCV[^\n]*\nGALAXY S24\+: queda 1 · \$650 BCV/);
 });
+test('el dueño pregunta la tasa y los precios en bolívares', async () => {
+  const o = { accion: 'productos', texto: 's88' }; crecea.buscar_productos = ({ texto }) => ({ productos: texto ? [PS[0]] : PS, metodos_de_pago: ['zinli'], tasa_de_hoy: 948.9664 });
+  assert.equal(await dile('cual es la tasa del dia?', { accion: 'tasa' }), 'Tasa BCV de hoy: Bs 948,9664 por $1.');
+  await enciende(); let pide; ia = async (x) => { pide = x.messages[0].content; return bien('La tasa de hoy es {tasa}.'); }; await manda(msj('t', 'a cuanto esta el dolar hoy')); await pasa(6e4); assert.equal(enviados.at(-1)[1], 'La tasa de hoy es Bs 948,9664.');
+  assert.equal(await dile('precio del s88 en bs?', o), 'AUDIFONOS S88: quedan 4 · $18 BCV · Bs 17.081,40 · $15 en divisas\n\nTasa BCV de hoy: Bs 948,9664.'); assert.doesNotMatch(await dile('precio del s88', o), /Bs/);
+  crecea.buscar_productos = () => ({ productos: [PS[0]], metodos_de_pago: ['zinli'] }); assert.match(await dile('tasa?', { accion: 'tasa' }), /no pude consultar/); assert.match(await dile('s88 en bs', o), /no pude consultar/);
+});
+test('un dueño habla como cliente con /cliente y vuelve con /admin', async () => {
+  let pide, visto; const di = (t) => { ia = async (o) => { pide = o.messages[0].content; visto = o.messages.slice(1).map((x) => x.content); return bien(t); }; }, ultimo = () => enviados.at(-1)[1];
+  await manda(msj('yo', '/Cliente')); await pasa(2e3); assert.match(ultimo(), /^Modo cliente/);
+  // Contesta con los clientes apagados, junta los mensajes seguidos y no lo trata como dueño.
+  di('Hola, ¿qué buscas?'); await manda(msj('yo', 'hola')); await pasa(4e3); await manda(msj('yo', 'inventario')); await pasa(2e4); assert.equal(enviados.length, 2); assert.equal(ultimo(), 'Hola, ¿qué buscas?'); assert.deepEqual(visto, ['hola\ninventario']); assert.doesNotMatch(pide, /accion/);
+  crecea.confirmar = crecea.preparar_venta = () => { throw new Error('no debe vender'); }; await manda(msj('yo', 'vendí 2 s88')); await pasa(2e4); await manda(msj('yo', 'sí')); await pasa(2e4); assert.equal(ultimo(), 'Hola, ¿qué buscas?'); assert.equal(visto.length, 7 - 2);
+  // El resto sigue igual: otro cliente continúa apagado, y apagar funciona desde aquí.
+  let k = enviados.length; await manda(msj('c', 'hola')); await pasa(6e4); assert.equal(enviados.length, k); await manda(msj('yo', 'apagar clientes')); await pasa(2e3); assert.match(ultimo(), /^Clientes apagado/);
+  await manda(msj('yo', 'otra')); await manda(msj('yo', '/admin')); await pasa(4e3); assert.match(ultimo(), /^Modo administrador/); assert.equal(await dile('hola'), ultimo()); assert.match(ultimo(), /Escríbeme como hablas/);
+  // Lo hablado como cliente no llega a las órdenes del dueño.
+  ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content); return orden({}); }; await manda(msj('yo', 'algo')); await pasa(2e3); assert.ok(!visto.some((x) => /^(vendí 2 s88|inventario|otra|¿?Hola, ¿qué.*)$/.test(x)), visto.join('|')); assert.match(await dile('/admin'), /^Ya estás/);
+  // Si lo deja abierto, vuelve solo; y una venta pendiente se resuelve antes de cambiar.
+  await dile('/cliente'); await pasa(TIEMPOS.modo + 1e3); assert.match(await dile('ayuda'), /^\(Pasó un rato[^]*Escríbeme/); assert.doesNotMatch(await dile('ayuda'), /Pasó un rato/);
+});
+test('/cliente no deja una venta a medias', async () => {
+  crecea.preparar_venta = () => ({ codigo: 'v1', propuesta: 'Venta', fecha: 'hoy', productos: ['1 S88'], total: '$15', pagos: [] }); crecea.confirmar = () => ({ resultado: 'Guardada.' });
+  await dile('vendí 1 s88 por zinli', { accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: null }], pagos: [{ metodo: 'zinli', monto: null }] }); await pasa(5e3);
+  assert.match(await dile('/cliente'), /^Antes dime/); await pasa(5e3); assert.match(await dile('sí'), /^Listo\. Guardada/); assert.match(await dile('/cliente'), /^Modo cliente/);
+  // Para un cliente no significa nada.
+  await dile('/admin'); await enciende(); ia = async () => bien('¿Cómo te ayudo?'); await manda(msj('c', '/admin')); await pasa(6e4); assert.equal(enviados.at(-1)[1], '¿Cómo te ayudo?');
+});
+test('el precio en dólares no se anota como bolívares pagados', async () => {
+  let a; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; const v = (cantidad, precio, metodo, monto) => ({ accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad, precio }], pagos: [{ metodo, monto }] });
+  for (const [t, o, monto] of [['vendi 2 s88 por pago movil a 15', v(2, 15, 'pago_movil', 30)], ['vendi 1 s88 en 18 por pago movil', v(1, 18, 'pago_movil', 18)], ['vendi 1 s88, 17.000 bs por pago movil', v(1, null, 'pago_movil', 17000), 17000], ['vendi 1 s88 en 18 por zinli', v(1, 18, 'zinli', 18), 18], ['vendi 1 s88, 17.081,40 bs', v(1, null, 'pago_movil', 17081.4), 17081.4]]) { await dile(t, o); assert.equal(a.pagos[0].monto, monto, t); assert.equal(a.productos[0].precio, o.productos[0].precio ?? undefined, t); await pasa(1e4); }
+  await dile('vendi 2 s88 por pago movil a 15', v(2, null, 'pago_movil', 15)); assert.deepEqual([a.productos[0].precio, a.pagos[0].monto], [15, undefined]); await pasa(1e4); assert.match(await dile('vendi 2 s88 por pago movil 30', v(2, null, 'pago_movil', 30)), /^¿Esos 30 son dólares o bolívares/);
+});
+test('no confunde un pago pequeño en bolívares con un precio en dólares', async () => {
+  let a; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; const v = (precio) => ({ accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio }], pagos: [{ metodo: 'pago_movil', monto: 50 }] });
+  assert.match(await dile('vendi un s88, pagaron 50 por pago movil', v(null)), /dólares o bolívares/); assert.equal(a, undefined); await pasa(1e4); await dile('vendi un s88 a 18, pagaron 50 bs por pago movil y el resto lo debe', v(18)); assert.equal(a.pagos[0].monto, 50);
+});
+test('anular no se confunde con guardar, y apagar clientes no descarta lo pendiente', async () => {
+  crecea.preparar_anulacion = () => ({ codigo: 'a1', propuesta: 'Anular la venta 26', fecha: 'hoy', productos: '1 S88', total: '$15', efecto: 'Vuelve.' }); let hecho = 0; crecea.confirmar = () => { hecho++; return { resultado: 'Anulada.' }; };
+  assert.match(await dile('anula la 26', { accion: 'anular', numero: 26 }), /¿La anulo\?/); await manda(msj('yo', 'apagar clientes', { sentAt: new Date(reloj - 5e3).toISOString() })); await pasa(5e3); assert.match(enviados.at(-1)[1], /^Clientes apagado/);
+  assert.match(await dile('/cliente'), /si anulo la venta/); assert.match(await dile('cuanto vendi', { accion: 'otra', pregunta: 'x' }), /sigue sin anular/); assert.equal(hecho, 0); assert.match(await dile('no'), /no la anulé/);
+  await pasa(1e4); await dile('anula la 26', { accion: 'anular', numero: 26 }); await pasa(5e3); await dile('si'); assert.equal(hecho, 1);
+});
+test('como cliente, apagar cuenta como actividad y un envío fallido no se repite a medias', async () => {
+  await dile('/cliente'); await pasa(55 * 6e4); await dile('apagar clientes'); await pasa(10 * 6e4); let visto = []; ia = async (o) => { visto.push(o.messages.slice(1).map((x) => x.content)); return bien('Hola'); };
+  await manda(msj('yo', 'a')); await manda(msj('yo', 'b')); falla = 4; await pasa(2e6); assert.deepEqual(visto, [['a\nb']]); falla = 0; await manda(msj('yo', 'c')); await pasa(2e4); assert.equal(visto.length, 2); assert.equal(enviados.at(-1)[1], 'Hola');
+});
+test('un «null» escrito por la IA no se envía, y si no dice el producto se le pregunta otra vez', async () => {
+  let a, k = 0; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; ia = async () => orden({ accion: 'vender', pregunta: 'null', productos: k++ ? [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: null }] : [], pagos: [{ metodo: 'zinli', monto: null }] });
+  assert.equal(await dile('vendi 1 s88 zinli'), 'x'); assert.equal(k, 2); assert.equal(a.productos[0].producto, 'AUDIFONOS S88');
+});

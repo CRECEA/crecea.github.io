@@ -1,5 +1,5 @@
 // Lo que el bot dice. Los datos salen de Crecea y el código revisa cada respuesta antes de enviarla.
-import { plano } from '../app/logica.js';
+import { plano, verTasa } from '../app/logica.js';
 
 const MODELO = '@cf/google/gemma-4-26b-a4b-it';
 const horaVE = (t) => new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', weekday: 'long', hour: 'numeric', minute: '2-digit' });
@@ -116,7 +116,7 @@ export function reparo(r, ps, d, notas = [], pregunta = '') {
   return null;
 }
 // El precio en divisas ni se le enseña a la IA hasta que el cliente habla de pagar así o al mayor. El de bolívares, igual.
-const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
+const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
   const pide = charla.some((x) => x.de === 'cliente' && PIDE_DIVISAS.test(x.t)), bs = charla.some((x) => x.de === 'cliente' && PIDE_BS.test(x.t)), ps = todos.map((p) => ({ ...p, ...(!pide && { divisas: null }), ...(!bs && { bolivares: null }) }));
   const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si }); let nota = '';
@@ -143,18 +143,20 @@ const ORDEN_DUENO = (n, ahora) => `Conviertes lo que escribe el dueño de un neg
 - "precio": enseña o corrige el precio que hay que decir a los clientes ("el S88 cuesta 18", "sube el T900 a 20"). No es una venta ni una pregunta. En "productos" pon cada producto con su "precio".
 - "nota": enseña cómo atender a los clientes: un dato de la tienda o de un producto, una regla, o corrige una respuesta de prueba ("los domingos no trabajamos", "si preguntan por delivery di que…", "no digas tanto X"). En "nota" escribe la instrucción completa, que se entienda sola, con sus mismas palabras y sin cambiar ni añadir datos.
 - "olvidar": pide borrar algo que enseñó. Pon su "numero".
+- "tasa": pregunta a cuánto está hoy la tasa, el dólar, el BCV o el cambio. Si pregunta el precio de un producto en bolívares, es "productos".
 - "anular": pide anular una venta. Pon su "numero".
 - "otra": nada de lo anterior.
 Reglas de "vender":
 - "producto" es el nombre EXACTO de la lista. Si encaja más de uno o ninguno, deja la pregunta en "pregunta" y no elijas.
 - "precio" (dólares por unidad) solo si dijo un precio distinto; si no, null. "monto" solo si dijo cuánto se pagó con ese método, en la moneda del método (bolívares en pago_movil y efectivo_bs); si no, null. El sistema ya sabe los precios y calcula solo los montos que falten: NUNCA preguntes precio, monto ni total.
 - Métodos: ${n.metodos_de_pago.join(', ')}. "Pago móvil" es pago_movil; "efectivo" o "dólares" es efectivo_usd; "bolívares en efectivo" es efectivo_bs. Si no dijo cómo pagaron y no es a crédito, pregúntalo en "pregunta".
+- Un número junto a un método ("10 en zinli y el resto por binance") es el monto de ese pago, no la cantidad de productos.
 - "credito" es true si dijo que quedan debiendo o fiado; entonces no preguntes cómo pagan y deja "pagos" vacío. "fecha" solo si dijo que fue otro día; si fue hoy, null. No inventes nada: lo que no dijo va en null.
 - "pregunta": solo si falta cuál producto, cuántos o cómo pagaron, una pregunta corta; si no, null.
 Lista de productos:
 ${n.productos.map((p) => p.nombre).join('\n')}`;
 export const entiende = (ia, n, charla, ahora = Date.now()) => piensa(ia, ORDEN_DUENO(n, ahora), charla, 'orden', obj({
-  accion: { type: 'string', enum: ['vender', 'ventas', 'productos', 'precio', 'nota', 'olvidar', 'anular', 'otra'] },
+  accion: { type: 'string', enum: ['vender', 'ventas', 'productos', 'precio', 'nota', 'olvidar', 'tasa', 'anular', 'otra'] },
   productos: { type: 'array', items: obj({ producto: txt, cantidad: { type: 'integer' }, precio: nada('number') }) },
   pagos: { type: 'array', items: obj({ metodo: { type: 'string', enum: n.metodos_de_pago }, monto: nada('number') }) },
   cliente: nada('string'), cedula: nada('string'), credito: si, fecha: nada('string'), desde: nada('string'), hasta: nada('string'), numero: nada('integer'), texto: nada('string'), filtro: { type: 'string', enum: ['todos', 'agotados', 'pocos'] }, nota: nada('string'), pregunta: nada('string') }));
@@ -171,6 +173,7 @@ Inventario:
 • «¿Cuántos S88 quedan?»
 • «¿Qué se acabó?» o «¿qué se está acabando?»
 • «inventario» te muestra todo
+• «¿Precio del T900 en Bs?» y «¿a cuánto está la tasa?»
 
 Enseñarme a atender:
 • «El S88 cuesta 18» cambia el precio BCV que digo
@@ -179,20 +182,22 @@ Enseñarme a atender:
 • «sin precio» te dice a cuáles les falta el BCV
 
 Clientes:
-• «prueba hola, ¿tienen audífonos?» te enseña qué contestaría
+• «/cliente» para hablarme como un cliente y «/admin» para volver
+• «prueba hola, ¿tienen audífonos?» prueba un solo mensaje
 • «encender clientes» o «apagar clientes»
 • «estado»`;
 // Los avisos de tienda.js están escritos para un asistente: aquí se quitan las partes técnicas.
 const claro = (t) => t.replace(/ Usa buscar_productos[^.]*\./, '').replace(/, id [\w-]+/g, '').replace(/ Pregunta cuál es y usa su id\./, ' ¿Cuál es?');
 
+const SIN_TASA = 'Ahora mismo no pude consultar la tasa del BCV de hoy. Prueba en un rato, o escríbela en Crecea.';
 const POCOS = 2, corta = (ls, max = 3300) => { let n = 0; const van = ls.filter((l) => (n += l.length + 1) <= max); return van.join('\n') + (van.length < ls.length ? `\nY ${ls.length - van.length} más en Crecea.` : ''); };
 const quedan = (p) => (p.quedan > 0 ? `${p.quedan === 1 ? 'queda' : 'quedan'} ${p.quedan}` : 'agotado');
-const fila = (p, saber) => `${p.nombre}: ${quedan(p)} · ${saber.bcv(p) || 'sin precio BCV'} · ${p.precio.replace(/,00$/, '')} en divisas`;
+const fila = (p, saber, tasa) => `${p.nombre}: ${quedan(p)} · ${saber.bcv(p) || 'sin precio BCV'}${tasa && saber.bs(p, tasa) ? ` · ${saber.bs(p, tasa)}` : ''} · ${p.precio.replace(/,00$/, '')} en divisas`;
 // Si Crecea no lo encuentra tal cual («audífonos dobles»), vale lo que más se parezca.
 const cercanos = (ps, texto) => { const ks = claves(texto), xs = ps.map((p) => ({ p, puntos: parecido(p, ks).puntos })), max = Math.max(0, ...xs.map((x) => x.puntos)); return max ? xs.filter((x) => x.puntos === max).map((x) => x.p) : []; };
 const aprendido = (notas) => (notas.length ? `Esto es lo que me enseñaste:\n${corta(notas.map((x) => `${x.n}. ${x.t}`))}\n\nPara quitar una: «olvida ${notas[0].n}».` : 'Todavía no me has enseñado nada. Escribe, por ejemplo: «Aprende: los domingos no hacemos entregas».');
 
-// Contesta al dueño. `usa(herramienta, datos)` llama a Crecea; `saber` es lo que le han enseñado: { notas, bcv(producto), cambia(datos) }. 
+// Contesta al dueño. `usa(herramienta, datos)` llama a Crecea; `saber` es lo que le han enseñado: { notas, bcv(producto), bs(producto, tasa), cambia(datos) }. 
 // Devuelve { texto, propuesta }: una venta solo se guarda con un «sí» escrito por él.
 export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
   const dice = plano(charla.at(-1).t).replace(/[^\p{L}\p{N} ]/gu, '').trim();
@@ -200,17 +205,21 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
     const r = await usa('confirmar', { codigo: propuesta });
     return r.error ? { texto: claro(r.error).replace('repite confirmar con el mismo código, que no duplica', 'responde SÍ otra vez, no se duplica'), propuesta: /venció|no existe|cambió después/.test(r.error) ? null : propuesta } : { texto: `Listo. ${r.resultado}`, propuesta: null, cierra: true };
   }
-  if (propuesta && /^(no|cancelar|cancela|descartar|descartala|olvidalo)$/.test(dice)) return { texto: 'Descartada. No guardé nada.', propuesta: null, cierra: true };
+  if (propuesta && /^(no|cancelar|cancela|descartar|descartala|olvidalo)$/.test(dice)) return { texto: saber.anula ? 'De acuerdo, no la anulé.' : 'Descartada. No guardé nada.', propuesta: null, cierra: true };
   if (/^(ayuda|menu|hola|buenas|buenos dias|buenas tardes|buenas noches)$/.test(dice)) return { texto: AYUDA, propuesta };
-  const pendiente = propuesta ? '\n\nLa venta anterior sigue sin guardar: responde SÍ o NO.' : '', dicho = charla.at(-1).t;
+  const pendiente = propuesta ? `\n\nLa venta anterior sigue sin ${saber.anula ? 'anular' : 'guardar'}: responde SÍ o NO.` : '', dicho = charla.at(-1).t;
   const olvida = async (num) => { const antes = saber.notas.find((x) => x.n === num); if (!antes) return { texto: `No tengo nada con el número ${num}.${pendiente}`, propuesta }; await saber.cambia({ olvida: num }); return { texto: `Olvidado: «${antes.t}».${pendiente}`, propuesta, ensenado: true }; };
   if (/^(lo aprendido|que (sabes|aprendiste|has aprendido|te (he|hemos) ensenado)|notas)$/.test(dice)) return { texto: aprendido(saber.notas) + pendiente, propuesta };
   const borra = /^(?:olvida|borra|quita|elimina)(?: la| el)?(?: nota| numero)? (\d+)$/.exec(dice); if (borra) return olvida(+borra[1]);
   const n = await usa('buscar_productos', {}); if (n.error) return { texto: claro(n.error), propuesta };
   if (/^(sin precio|(que|cuales) (no tienen|les falta el) precio|faltan precios)$/.test(dice)) { const xs = n.productos.filter((p) => !saber.bcv(p)); return { texto: (xs.length ? `A estos les falta el precio BCV. Si un cliente pregunta, digo que lo confirmo y te aviso:\n${corta(xs.map((p) => `• ${p.nombre}`))}\n\nDime, por ejemplo: «${xs[0].nombre} cuesta 10».` : 'Todos tienen su precio BCV.') + pendiente, propuesta }; }
-  const o = await entiende(ia, n, charla), pide = /^\s*(?:aprende|apr[eé]ndete|recuerda|ap[uú]ntate)\b(?:\s+que\b)?[\s:,.-]*/i.exec(dicho);
+  // La IA a veces escribe «null» como texto, o reconoce la venta sin decir de qué: entonces se le pregunta otra vez.
+  const lee = async () => { const x = await entiende(ia, n, charla); for (const k in x) if (typeof x[k] === 'string' && /^\s*(null|ninguna?)?\s*$/i.test(x[k])) x[k] = null; return x; };
+  let o = await lee(); if (o.accion === 'vender' && !o.pregunta && !o.productos.length) o = await lee();
+  const pide = /^\s*(?:aprende|apr[eé]ndete|recuerda|ap[uú]ntate)\b(?:\s+que\b)?[\s:,.-]*/i.exec(dicho);
   if (pide && !['precio', 'nota', 'olvidar'].includes(o.accion)) { o.accion = 'nota'; o.nota = null; }
   if (o.accion === 'olvidar') return o.numero ? olvida(o.numero) : { texto: `${aprendido(saber.notas)}${pendiente}`, propuesta };
+  if (o.accion === 'tasa') return { texto: (n.tasa_de_hoy ? `Tasa BCV de hoy: Bs ${verTasa(Math.round(n.tasa_de_hoy * 1e4))} por $1.` : SIN_TASA) + pendiente, propuesta };
   if (o.accion === 'precio') {
     const cifras = (dicho.match(NUM) || []).map(valor), ls = [];
     for (const x of o.productos) {
@@ -232,18 +241,27 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
     const sirve = !pide && o.nota?.trim() && niega(o.nota) === niega(suya) && (o.nota.match(/\d+/g) || []).every((x) => oidos.has(x)), t = (sirve ? o.nota.trim() : suya).replace(/\s+/g, ' ').slice(0, 400);
     if (!t) return { texto: `¿Qué quieres que aprenda? Por ejemplo: «Aprende: los domingos no hacemos entregas».${pendiente}`, propuesta };
     const r = await saber.cambia({ nota: t }); if (r.lleno) return { texto: `Ya tengo ${r.notas.length} cosas aprendidas, que es el máximo. Escribe «lo aprendido» y quita alguna.${pendiente}`, propuesta };
-    return { texto: `Aprendido (n.º ${r.numero}): «${t}».\n\nCompruébalo con «prueba» y la pregunta de un cliente. Si no quedó bien: «olvida ${r.numero}».${pendiente}`, propuesta, ensenado: true };
+    return { texto: `Aprendido (n.º ${r.numero}): «${t}».\n\nCompruébalo con /cliente. Si no quedó bien: «olvida ${r.numero}».${pendiente}`, propuesta, ensenado: true };
   }
   if (o.accion === 'vender' || o.accion === 'anular') {
     // Crecea ya sabe los precios: si solo pregunta por un monto, no hace falta.
     if (/monto|precio|total|cu[aá]nto (?:es|fue|te|pag)/i.test(o.pregunta || '') && o.productos.length && (o.pagos.length || o.credito)) o.pregunta = null;
     if (o.accion === 'vender' && (o.pregunta || !o.productos.length)) return { texto: o.pregunta || '¿Qué producto vendiste y cuántos?', propuesta: null };
     if (o.accion === 'anular' && !o.numero) return { texto: '¿Cuál es el número de la venta que quieres anular?', propuesta: null };
-    const { productos, pagos, cliente, cedula, credito, fecha } = o;
+    const { productos, cliente, cedula, credito, fecha } = o, miles = (x) => x.replace(/[^\d.,]/g, '').replace(/[.,]+$/, '').replace(/\./g, '').replace(',', '.');
+    // Un monto vale si lo escribió él. En bolívares, menos de lo que vale un dólar no es un pago: es el precio («a 15 por pago móvil»).
+    const dichas = charla.filter((x) => x.de === 'cliente').flatMap((x) => x.t.match(NUM) || []).flatMap((x) => [Number(valor(x)), Number(miles(x))]), enBs = /\bbs\b|bol[ií]var/i.test(dicho), chico = (x) => !enBs && /^(pago_movil|efectivo_bs)$/.test(x.metodo) && x.monto > 0 && x.monto < (n.tasa_de_hoy || 100);
+    const pagos = o.pagos.map((x) => (x.monto && (chico(x) || !dichas.includes(x.monto)) ? { ...x, monto: null } : x)), suelto = o.pagos.find((x) => chico(x) && dichas.includes(x.monto))?.monto;
+    if (o.accion === 'vender' && suelto && productos.some((x) => !x.precio)) {
+      // Solo se toma como precio si lo dice: «a 15», «15 $», «15 cada uno»; con una unidad vale «en 15».
+      const uno = productos.length === 1, una = uno && productos[0].cantidad === 1, num = `\\$?\\s*${suelto}(?![\\d.,]*\\d)`, es = (t) => new RegExp(t, 'i').test(dicho);
+      if (!(uno && (es(`\\ba\\s+${num}`) || es(`\\b${suelto}\\s*\\$?\\s*(?:c/u|cada)`) || (una && es(`(?:\\ben\\s+|\\$\\s*)${suelto}\\b|\\b${suelto}\\s*(?:\\$|usd|d[oó]lar|bcv)`))))) return { texto: `¿Esos ${suelto} son dólares o bolívares? Dímelo así: «vendí ${productos[0].cantidad} ${productos[0].producto} a ${suelto} $ cada uno, por pago móvil», o «pagaron ${suelto} Bs».`, propuesta: null };
+      productos[0].precio = suelto;
+    }
     const r = o.accion === 'anular' ? await usa('preparar_anulacion', { numero: o.numero }) : await usa('preparar_venta', { productos: productos.map(limpia), pagos: pagos.map(limpia), ...limpia({ cliente, cedula, fecha }), ...(credito && { credito }) });
     if (r.error) return { texto: claro(r.error), propuesta: null };
     const ls = o.accion === 'anular' ? [r.propuesta, `${r.fecha} · ${r.productos} · ${r.total}`, r.efecto] : [`${r.propuesta}, ${r.fecha}:`, ...r.productos.map((p) => `• ${p}`), ...(r.descuento ? [`Descuento: ${r.descuento}`] : []), `Total: ${r.total}`, ...(r.pagos.length ? [`Pago: ${r.pagos.join(', ')}`] : []), ...(r.tasa ? [`Tasa: ${r.tasa}`] : []), ...(r.queda_debiendo ? [`Queda debiendo: ${r.queda_debiendo}`] : []), ...(r.cliente ? [`Cliente: ${r.cliente}`] : []), ...(r.avisos || []).map((a) => `Ojo: ${a}`)];
-    return { texto: `${ls.join('\n')}\n\n¿La guardo? Responde SÍ o NO.`.replace('¿La guardo?', o.accion === 'anular' ? '¿La anulo?' : '¿La guardo?'), propuesta: r.codigo };
+    return { texto: `${ls.join('\n')}\n\n¿La guardo? Responde SÍ o NO.`.replace('¿La guardo?', o.accion === 'anular' ? '¿La anulo?' : '¿La guardo?'), propuesta: r.codigo, anula: o.accion === 'anular' };
   }
   if (o.accion === 'ventas') {
     const r = await usa('ver_ventas', limpia({ desde: o.desde, hasta: o.hasta })); if (r.error) return { texto: claro(r.error) + pendiente, propuesta };
@@ -257,7 +275,7 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
     if (o.texto) { const r = await usa('buscar_productos', { texto: o.texto }); if (r.error) return { texto: claro(r.error) + pendiente, propuesta }; ps = r.productos.length ? r.productos : cercanos(ps, o.texto); if (!ps.length) return { texto: `No encontré «${o.texto}».${pendiente}`, propuesta }; }
     if (o.filtro === 'agotados') ps = ps.filter((p) => p.quedan <= 0); else if (o.filtro === 'pocos') ps = ps.filter((p) => p.quedan > 0 && p.quedan <= POCOS);
     if (!ps.length) return { texto: (o.filtro === 'agotados' ? 'No hay ninguno agotado.' : `No hay ninguno con ${POCOS} o menos.`) + pendiente, propuesta };
-    if (o.texto) return { texto: corta(ps.map((p) => fila(p, saber))) + pendiente, propuesta };
+    if (o.texto) { const enBs = PIDE_BS.test(dicho); return { texto: corta(ps.map((p) => fila(p, saber, enBs && n.tasa_de_hoy))) + (!enBs ? '' : n.tasa_de_hoy ? `\n\nTasa BCV de hoy: Bs ${verTasa(Math.round(n.tasa_de_hoy * 1e4))}.` : `\n\n${SIN_TASA}`) + pendiente, propuesta }; }
     const hay = ps.reduce((a, p) => a + Math.max(0, p.quedan), 0), titulo = o.filtro === 'agotados' ? `Agotados: ${ps.length}` : o.filtro === 'pocos' ? `Con ${POCOS} o menos: ${ps.length}` : `Inventario: ${ps.length} productos, ${hay} unidades`;
     return { texto: `${titulo}\n${corta(ps.map((p) => (o.filtro === 'agotados' ? `• ${p.nombre}` : `${p.nombre}: ${quedan(p)}`)))}${pendiente}`, propuesta };
   }

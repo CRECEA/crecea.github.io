@@ -7,6 +7,7 @@ export const TIEMPOS = {
   junta: 8 * S,         // espera por si el cliente sigue escribiendo
   dentro: 15 * MIN,     // alguien de la tienda escribió en cualquier chat: el bot calla en todos
   chat: 2 * H,          // alguien de la tienda escribió en este chat: es suyo
+  modo: H,             // un dueño probando como cliente que deja de escribir: vuelve a administrador
   viejo: H,             // mensajes atrasados o del historial: no se contestan
   guarda: 7 * 24 * H,   // conversación sin movimiento: se borra
 };
@@ -14,6 +15,8 @@ const TOPE_DIA = 40, SOLO = { audio: '[nota de voz]', image: '[imagen]', video: 
 const cifras = (x) => String(x || '').replace(/\D/g, '');
 const obj = (espacio, nombre) => { const o = espacio.get(espacio.idFromName(nombre)); return async (ruta, d) => (await o.fetch(`https://x/${ruta}`, { method: 'POST', body: JSON.stringify(d || {}) })).json(); };
 const esDueno = (env, tel) => !!tel && (env.DUENOS || '').split(',').some((x) => cifras(x) === tel);
+// Un dueño puede hablar como cliente para probar el bot: /cliente entra y /admin sale. Apagar clientes funciona siempre.
+const MODO = /^\s*(?:\/\s*|modo\s+)(cliente|admin|administrador|due[nñ]o)\s*[.!]?\s*$/i, INTERRUPTOR = /^\s*(?:encender|prender|activar|apagar|desactivar|pausar)\s+clientes\s*[.!]?\s*$/i, esOrden = (t) => MODO.test(t) || INTERRUPTOR.test(t);
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
 // Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
@@ -78,7 +81,9 @@ export class Chat {
     if (sale && dueno) return;
     const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto });
     await this.s.put({ pend, conv: { id: m.conversationId, cuenta: e.account.id, nombre: m.sender?.name && !sale ? m.sender.name : e.conversation?.participantName || '', tel, dueno } });
-    await this.s.setAlarm(!pend.length ? ahora + TIEMPOS.guarda : dueno ? ahora + S : Math.min(ahora + TIEMPOS.junta, pend[0].ts + 5 * TIEMPOS.junta));
+    // Probando como cliente espera lo mismo que con uno de verdad.
+    const rapido = dueno && (pend.some((x) => esOrden(x.t)) || !(ahora - ((await this.s.get('modo')) || 0) < TIEMPOS.modo));
+    await this.s.setAlarm(!pend.length ? ahora + TIEMPOS.guarda : rapido ? ahora + S : Math.min(ahora + TIEMPOS.junta, pend[0].ts + 5 * TIEMPOS.junta));
   }
 
   async alarm() {
@@ -90,10 +95,10 @@ export class Chat {
       console.error(x?.message); const n = ((await this.s.get('intentos')) || 0) + 1;
       if (n < 4) { await this.s.put('intentos', n); return this.s.setAlarm(Date.now() + n * MIN); }
       // A un dueño se le atiende mensaje por mensaje: se descarta solo el que falló.
-      await this.quita(conv.dueno ? pend.slice(0, 1) : pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
+      await this.quita(conv.dueno ? (await this.s.get('salida'))?.van || pend.slice(0, 1) : pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
     }
   }
-  olvida() { return this.s.delete(['charla', 'pend', 'salida', 'propuesta', 'ensayo', 'corte', 'intentos', 'conv']); }
+  olvida() { return this.s.delete(['charla', 'pend', 'salida', 'propuesta', 'ensayo', 'corte', 'intentos', 'conv', 'modo']); }
   // Quita solo lo atendido: si llegó algo nuevo mientras tanto, sigue pendiente.
   async quita(hechos) {
     const quedan = ((await this.s.get('pend')) || []).filter((x) => !hechos.some((h) => h.id === x.id)); await this.s.put('pend', quedan); await this.s.delete(['salida', 'intentos']);
@@ -125,34 +130,46 @@ export class Chat {
   }
 
 
+  // Contesta como a un cliente, sin enviarle nada a nadie más.
+  async ensaya(texto) {
+    const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
+    await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); return `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`;
+  }
   async alDueno(conv, pend) {
-    const p = pend[0], hilo = [...((await this.s.get('charla')) || []).filter((x) => x.id !== p.id && x.ts <= p.m), { id: p.id, de: 'cliente', t: p.t, ts: p.m }];
+    const p = pend[0], modo = (await this.s.get('modo')) || 0, cliente = p.ts - modo < TIEMPOS.modo, fin = pend.findIndex((x) => esOrden(x.t)),
+      // Como cliente, los mensajes seguidos se contestan juntos.
+      van = cliente && fin !== 0 ? pend.slice(0, fin < 0 ? pend.length : fin) : [p], hilo = [...((await this.s.get('charla')) || []).filter((x) => x.id !== p.id && x.ts <= p.m), { id: p.id, de: 'cliente', t: p.t, ts: p.m }];
     let sal = await this.s.get('salida');
     if (!sal) {
       const texto = p.t, orden = plano(texto).replace(/[^\p{L}\p{N} ]/gu, '').trim(), guardada = await this.s.get('propuesta'),
         // WhatsApp da la hora en segundos: un «sí» solo vale si se escribió después de recibir el resumen.
-        prop = guardada && p.m >= Math.floor(guardada.vista / S) * S + S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto);
+        prop = guardada && p.m >= Math.floor(guardada.vista / S) * S + S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto), pasa = MODO.exec(texto)?.[1].toLowerCase();
       let r;
-      if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', propuesta: prop }; }
-      else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', propuesta: prop }; }
-      else if (guardada && !prop) r = { texto: 'Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si lo guardo: SÍ o NO.', conserva: true };
+      if (pasa === 'cliente') {
+        if (guardada) r = { texto: `Antes dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta que quedó pendiente: SÍ o NO. Después escribe /cliente.`, conserva: true };
+        else { await this.s.delete('ensayo'); await this.s.put('modo', Date.now()); r = { texto: 'Modo cliente: desde ahora te contesto como a un cliente, aunque los clientes estén apagados. Aquí no anoto ventas ni aprendo nada.\n\nPara volver, escribe /admin.', cierra: true }; }
+      } else if (pasa) { await this.s.delete(['modo', 'ensayo']); r = { texto: `${cliente ? 'Modo administrador: ya puedes anotar ventas, ver el inventario y enseñarme.' : 'Ya estás en modo administrador.'}`, conserva: !cliente, cierra: cliente }; }
+      else if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', conserva: true }; }
+      else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
+      else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { texto: t, cierra: true }; }
+      else if (guardada && !prop) r = { texto: `Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta: SÍ o NO.`, conserva: true };
       else if (orden === 'estado') { const t = await tienda(this.env)('estado'); r = { texto: `Clientes: ${t.encendido ? 'encendido' : 'apagado'}.${t.humano + TIEMPOS.dentro > Date.now() ? ' Ahora mismo callado porque alguien de ustedes escribió hace poco.' : ''}`, propuesta: prop }; }
-      else if (prueba) {
-        const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto.slice(prueba[0].length) || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
-        await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); r = { texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`, propuesta: prop };
-      } else {
+      else if (prueba) r = { texto: await this.ensaya(texto.slice(prueba[0].length)), propuesta: prop };
+      else {
         // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
-        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, await this.saber());
+        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { anula: guardada?.anula }));
         // Lo recién enseñado se prueba sin las respuestas de antes.
         if (r.ensenado) await this.s.delete('ensayo');
       }
-      sal = { ...r, clave: crypto.randomUUID() }; await this.s.put({ salida: sal, ...(r.cierra && { corte: Date.now() }) });
+      if (modo && !cliente && !pasa) { await this.s.delete(['modo', 'ensayo']); r.texto = `(Pasó un rato sin mensajes, así que volviste a modo administrador.)\n\n${r.texto}`; }
+      if (cliente && INTERRUPTOR.test(texto)) await this.s.put('modo', Date.now());
+      sal = { ...r, van, clave: crypto.randomUUID() }; await this.s.put({ salida: sal, ...(r.cierra && { corte: Date.now() }) });
       // La propuesta nueva no se puede confirmar hasta que su resumen se haya entregado.
       if (!r.conserva && r.propuesta !== guardada?.codigo) await this.s.delete('propuesta');
     }
     await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto);
-    if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now() });
-    await this.quita([p]);
+    if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now(), anula: !!sal.anula });
+    await this.quita(sal.van || [p]);
   }
 
   // WhatsApp solo deja escribir a quien escribió en las últimas 24 horas: avisa a los dueños que lo hicieron.
@@ -166,12 +183,13 @@ export class Chat {
     const pide = obj(this.env.TIENDA, 'tienda'), base = inicial(this.env), k = await pide('saber');
     // Precio en bolívares a tasa BCV; null si nadie lo ha puesto. El de divisas es el de Crecea.
     k.centavos = (p) => k.precios[p.id] ?? base[nombreFijo(p.nombre)] ?? 0; k.bcv = (p) => (k.centavos(p) > 0 ? `${redondo(usd(k.centavos(p)))} BCV` : null);
+    k.bs = (p, tasa) => (tasa && k.centavos(p) > 0 ? bs(usdABs(k.centavos(p), Math.round(tasa * 1e4))) : null);
     k.cambia = async (d) => { const r = await pide('saber', d); k.notas = r.notas; k.precios = r.precios; return r; };
     return k;
   }
   // Datos de la tienda y productos con sus tres precios. En bolívares, solo con la tasa de hoy.
   async catalogo(saber) { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); const t = Math.round((n.tasa_de_hoy || 0) * 1e4), { NOMBRE, CATALOGO, WEB, DATOS } = this.env;
-    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null }, n.productos.map((p) => ({ nombre: p.nombre, quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: t && saber.bcv(p) ? bs(usdABs(saber.centavos(p), t)) : null }))]; }
+    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null }, n.productos.map((p) => ({ nombre: p.nombre, quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: saber.bs(p, n.tasa_de_hoy) }))]; }
   async crecea(name, a) {
     const r = await this.env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${this.env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
     if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
