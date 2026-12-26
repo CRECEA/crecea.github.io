@@ -170,6 +170,14 @@ const TE_LA_PASO = /\bte\s+l[ao]s?\s+(?:paso|env[ií]o|mando|muestro)\b/i, QUIER
 // «¿Y del S88?» justo después de una foto: quiere la de ese otro.
 const Y_DEL = /^\W*(?:y|e)\s+(?:(?:las?|los|el|del?|una?)\s+)+[^?.,\n]{2,30}\W*$/i, OTRA_COSA = /cu[aá]nt|preci|cuest|\bval|tien|tra[ei]|\bhay|color|sirv|funci|env[ií]|entreg|pag|garant|horari/i;
 const sueltas = (t) => plano(t).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// La consulta es por el precio del delivery y la respuesta pregunta algo que en la consulta todavía no está.
+function faltaPara(r, ps) {
+  const c = typeof r.consulta === 'string' ? plano(r.consulta) : ''; if (!/delivery|entrega|domicilio/.test(c) || !/cuant|preci|cuest|cost|cobr|\bval/.test(c)) return false;
+  const q = (plano(r.respuesta).match(/[^.!¿?\n]*\?/g) || []).join(' '), ks = claves(c), sabe = !/\bno (?:ha|se|dijo|menciono|especific)/.test(c);
+  const zona = /\b(?:al|hasta|(?:a|para|en)(?! (?:domicilio|casa|el cliente|una?s?|comprar|llevar|que)\b)) \w|\b(?:zona|sector|urbanizacion|direccion|barrio|calle|avenida)\b:? (?!del? cliente)\w/.test(c.replace(/\b(?:para|en|a) (?:el|la|los|las) (?:reloj|audifono|lampara|impresora|producto|cliente)\w*/g, ' ')), lleva = sabe && (/\bllev|\bcompr/.test(c) || ps.some((p) => parecido(p, ks).puntos));
+  return (/\bzona|donde|ubicaci|direcci|sector|que parte/.test(q) && !zona) || (/\bproducto|que (?:te gustaria|vas a|quieres|deseas) (?:llevar|comprar|pedir)/.test(q) && !lleva);
+}
+const soloPregunta = (t) => { const x = t.split(/(?<=[.!?\n])\s*/).map((f) => (/consult|averig|pregunt|confirm|\bavis|un momento/i.test(f) ? f.replace(/^[^¿]*/, '').replace(/^¿\p{L}/u, (m) => m.toUpperCase()) : f)).filter((f) => f.trim()).join(' ').trim(); return x.startsWith('¿') ? `Claro, ¿${x[1].toLowerCase()}${x.slice(2)}` : x; };
 const DESPIDE = /\b(?:gracias|chao|chau|adios|hasta (?:luego|manana|pronto)|nos vemos|cuidate|bendiciones|feliz (?:dia|tarde|noche)|nada mas|eso es todo)\b/;
 const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
@@ -197,6 +205,8 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
         if (!van.length) return { texto: `Por aquí ya te pasé las que tengo de ese. En la web puedes ver los demás: ${d.WEB} ¿Quieres que te cuente algo más de él?`, persona: false };
       }
     }
+    // El precio del delivery no se consulta sin saber a dónde es ni qué lleva: si lo está preguntando, queda solo la pregunta.
+    const pronto = !malo && faltaPara(r, ps); if (pronto) { r.consulta = null; r.respuesta = soloPregunta(r.respuesta); }
     if (malo || otras || sinFoto) { nota = `\n\nTu intento anterior no se pudo enviar porque ${malo || (otras && 'las "fotos" son de un producto distinto del que se habla') || 'dijiste que envías fotos y no hay ninguna que enviar: pon el producto en "fotos" si dice «con fotos»; si no se sabe de cuál, solo pregúntalo; si no tiene, díselo y comparte la web'}. Corrígelo.`; continue; }
     let texto = r.respuesta.replace(/\[\s*fotos?[^\]]*\]/gi, '').trim();
     // Si no hay, siempre se ofrece otro o el catálogo, aunque el modelo se olvide. Vale como otro el que va con su precio.
@@ -207,7 +217,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
       const frase = `${todo.slice(0, pos).split(/[.!?\n]/).at(-1)} ${todo.slice(pos + m.length).split(/[.!?\n]/)[0]}`.replace(MARCA, ' '); return /\bdivisas\b/i.test(frase) ? v : `${v} en divisas`; }).replace(LA_TASA, d.TASA).replace(/\bBs\.?\s+Bs\b/g, 'Bs').replace(/\s*\(?\bal detal\b\)?/gi, '').replace(/BCV\s+(?:a\s+(?:la\s+)?)?(?:tasa\s+)?(?:del?\s+)?BCV/g, 'BCV');
     // Si dice que consulta, se consulta; y si consulta, se lo dice.
     let consulta = typeof r.consulta === 'string' && !/^\s*(null|ningun[oa]|no)?\W*$/i.test(r.consulta) ? r.consulta.split(/["{}<>|]/)[0].replace(/[',\s]+$/, '').trim().slice(0, 300) : null;
-    if (!consulta && DICE_CONSULTA.test(texto) && !d.PREGUNTADO?.length) consulta = suyos.at(-1)?.t || null;
+    if (!consulta && !pronto && DICE_CONSULTA.test(texto) && !d.PREGUNTADO?.length) consulta = suyos.at(-1)?.t || null;
     if (consulta && (d.PREGUNTADO || []).some((q) => plano(q) === plano(consulta))) consulta = null;
     if (consulta && !/consult|averig|avis|confirm|pregunt/i.test(texto)) texto = `${texto} Lo consulto y te aviso, dame un momento.`.trim();
     if (consulta && !texto.includes('?') && !charla.some((x) => x.t.includes(MIENTRAS))) texto += ` ${MIENTRAS}`;

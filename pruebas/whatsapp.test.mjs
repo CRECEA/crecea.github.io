@@ -391,3 +391,12 @@ test('da el horario de la tienda aunque haya una nota de entregas, y siempre ter
   await va('h', 'hola', 'Hola. Te puedo ayudar con algo más?'); assert.equal(await va('h', 'ok', 'Aquí estamos.'), 'Aquí estamos.');
   assert.equal(await va('d', 'gracias', 'Con gusto.'), 'Con gusto.'); assert.equal(await va('e', 'me llegó dañado', 'Lamento mucho lo ocurrido.', { persona: true }), 'Lamento mucho lo ocurrido.'); assert.equal(await va('f', 'hola', '¿Qué buscas?'), '¿Qué buscas?');
 });
+test('el precio del delivery se consulta cuando ya se sabe la zona y el producto', async () => {
+  await enciende(); let k = 0; const va = async (t, consulta) => { ia = async () => (k++, bien(t, { consulta })); enviados = []; await manda(msj('c', 'Cuanto el delivery?')); await pasa(6e4); return enviados.map((x) => x[1]); };
+  assert.deepEqual(await va('Claro, lo consulto y te aviso, dame un momento. ¿En qué zona te encuentras?', '¿Cuánto cuesta el delivery?'), ['Claro, ¿en qué zona te encuentras?']); assert.equal(k, 1);
+  assert.deepEqual(await va('Hacemos delivery en Barinas. Lo consulto, ¿qué producto te gustaría llevar?', '¿Cuánto cuesta el delivery al centro? No ha mencionado el producto.'), ['Hacemos delivery en Barinas. ¿Qué producto te gustaría llevar?']);
+  assert.deepEqual(await va('Lo averiguo. ¿Para qué zona sería?', '¿Cuánto cuesta el delivery?'), ['Claro, ¿para qué zona sería?']); for (const q of ['¿Cuánto cuesta el delivery para un reloj T900?', '¿Cuánto cuesta el delivery para el reloj T900?']) assert.deepEqual(await va('Lo consulto. ¿Para qué zona sería?', q), ['Claro, ¿para qué zona sería?'], q);
+  // Con los datos, o si no es por el precio, se consulta aunque pregunte otra cosa.
+  for (const [t, q] of [['Lo consulto y te aviso. ¿Qué otro producto te gustaría llevar?', '¿Cuánto cuesta el delivery al centro? Lleva unos S88'], ['Lo consulto y te aviso. ¿En qué zona estás?', '¿Hacen delivery los domingos?'], ['Lo consulto y te aviso. ¿Cuál es tu dirección exacta?', '¿Cuánto cuesta el delivery? Zona: Alto Barinas. Lleva un T900']]) assert.equal((await va(t, q)).length, 2, q);
+  ia = async () => bien('Claro, lo consulto y te aviso, dame un momento. ¿Es para regalo?', { consulta: '¿Cuánto cuesta el delivery a Alto Barinas? Lleva unos S88' }); await manda(msj('c', 'a alto barinas, unos s88')); await pasa(6e4); assert.match(enviados.at(-1)[1], /delivery a Alto Barinas\? Lleva unos S88/); assert.equal(enviados.at(-1)[0], 'yo');
+});
