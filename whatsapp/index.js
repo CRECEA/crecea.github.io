@@ -149,12 +149,14 @@ export class Chat {
   }
   // Con la misma clave, Zernio no repite lo que ya salió. Una foto que no se puede enviar no estropea la respuesta.
   async envia(conv, sal) {
-    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave);
+    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); let salen = 0;
     for (const [i, f] of (sal.fotos || []).entries()) {
-      try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, attachmentUrl: f.url, attachmentType: f.tipo, ...(f.pie && { message: f.pie }) }, `${sal.clave}-${i}`); }
+      try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, attachmentUrl: f.url, attachmentType: f.tipo, ...(f.pie && { message: f.pie }) }, `${sal.clave}-${i}`); salen++; }
       catch (x) { if (!/^Zernio 4(?!09|29)/.test(x?.message)) throw x; console.error(x.message); }
     }
-    await this.anota(anotadas(sal.fotos, sal.texto), sal.clave);
+    // WhatsApp las rechazó todas: que no se quede esperándolas.
+    const falta = sal.fotos?.length && !salen ? `No me dejó enviarte la foto. La puedes ver en la web: ${this.env.WEB}` : ''; if (falta) await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: falta }, `${sal.clave}-web`);
+    await this.anota(falta ? `${sal.texto}\n${falta}` : anotadas(sal.fotos, sal.texto), sal.clave);
   }
   async anota(t, id = crypto.randomUUID()) { const antes = (await this.s.get('charla')) || []; if (!antes.some((x) => x.id === id)) await this.s.put('charla', [...antes, { id, de: 'tienda', t, ts: Date.now() }].slice(-24)); }
 
