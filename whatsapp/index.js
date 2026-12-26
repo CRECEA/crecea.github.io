@@ -327,8 +327,8 @@ export class Chat {
     return k;
   }
   // Datos de la tienda y productos con sus tres precios. En bolívares, solo con la tasa de hoy.
-  async catalogo(saber) { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); const t = Math.round((n.tasa_de_hoy || 0) * 1e4), { NOMBRE, CATALOGO, WEB, DATOS } = this.env;
-    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null, GUIA }, n.productos.flatMap((p) => {
+  async catalogo(saber) { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); const t = Math.round((n.tasa_de_hoy || 0) * 1e4), { NOMBRE, CATALOGO, WEB, DATOS, HORARIO, CIERRE } = this.env;
+    return [{ NOMBRE, CATALOGO, WEB, DATOS, HORARIO, CIERRE, TASA: t ? `Bs ${verTasa(t)}` : null, GUIA }, n.productos.flatMap((p) => {
       const [nombre, alias] = NOMBRES[nombreFijo(p.nombre)] || [p.nombre], uno = { nombre, ...(alias && { alias }), quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: saber.bs(p, n.tasa_de_hoy), fotos: saber.fotos(p) }; if (!ARMADAS.de.test(plano(p.nombre))) return [uno];
       // Armada es otra fila con su propio precio, para que pase por las mismas comprobaciones que los demás.
       const c = saber.centavos(p), bcv = c > 0 ? c + ARMADAS.mas : 0; return [{ ...uno, armada: false }, { ...uno, nombre: `${nombre} ARMADA`, armada: true, precio: bcv ? `${redondo(usd(bcv))} BCV` : null, divisas: redondo(usd(+cifras(p.precio) + ARMADAS.mas)), bolivares: bcv && t ? bs(usdABs(bcv, t)) : null }];

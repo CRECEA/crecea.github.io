@@ -16,6 +16,9 @@
     "WEB": "https://tecnoding.com",
     // De qué hora a qué hora (de Venezuela) solo se avisa de que está fuera de horario.
     "NOCHE": "22-8",
+    // Lo que se dice si preguntan por el horario, y la pregunta con la que se termina si la respuesta no trae ninguna.
+    "HORARIO": "Trabajamos de lunes a sábado de 8am a 6pm",
+    "CIERRE": "¿Te puedo ayudar con algo más?",
     "DATOS": "Tienda virtual de gadgets y tecnología en Barinas, Venezuela; por ahora sin local físico. Los precios son en dólares a la tasa BCV del día y se pagan en bolívares por pago móvil. También se puede pagar en divisas: efectivo, Binance o Zinli; el efectivo no se acepta en envíos nacionales. Envíos nacionales por MRW, Tealca, Zoom y Domesa. Todos los productos tienen 7 días de garantía."
   }
 }

@@ -383,3 +383,11 @@ test('la lámpara que ofrece es de la forma que pidió el cliente', async () => 
   for (const [i, t] of ['lampara cuadrada de tulipanes', 'el cuadrado cuanto cuesta', 'la lámpara cúbica', 'los cubitos de flores'].entries()) { r = await va(`q${i}`, t, [bien(nube, { productos: [1] }), bien(cubo, { productos: [3] })]); assert.equal(r[1], 2, t); assert.match(r[0], /cubo/); }
   r = await va('d', 'tienes la de nube?', [bien(nube, { productos: [1] })]); assert.equal(r[1], 1); r = await va('d', 'y de cubo?', [bien(cubo, { productos: [3] })]); assert.equal(r[1], 1);
 });
+test('da el horario de la tienda aunque haya una nota de entregas, y siempre termina en pregunta', async () => {
+  env.HORARIO = 'Trabajamos de lunes a sábado de 8am a 6pm'; env.CIERRE = '¿Te puedo ayudar con algo más?'; await enciende(); let pide; const va = async (c, t, r, mas) => { ia = async (o) => { pide = o.messages[0].content; return bien(r, mas); }; await manda(msj(c, t)); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)[1]; };
+  for (const t of ['Trabajamos de lunes a sábado de 8am a 6pm.', 'Trabajamos de lunes a sábado de 8 a 6.', 'Trabajamos de lunes a sábado, de 8:00 a 6:00.', 'Trabajamos de lunes a sábado de 8 a. m. a 6 p. m.']) assert.equal(await va(`c${t.length}`, 'que horarios manejan?', t), `${t} ¿Te puedo ayudar con algo más?`);
+  assert.match(pide, /Horario de la tienda: Trabajamos de lunes a sábado de 8am a 6pm/); assert.doesNotMatch(pide, /no aparece \(horario/);
+  for (const t of ['El precio bajó de 8 a 6 dólares.', 'Trabajamos para bajarlo de 8 a 6 dólares.', 'El precio bajó de 8 a 6.']) assert.ok(reparo(bien(t), [], { CATALOGO: CAT, WEB: 'https://t.com', HORARIO: 'x' }), t); assert.equal(await va('g', 'hasta pronto', '¡Hasta pronto!'), '¡Hasta pronto!');
+  await va('h', 'hola', 'Hola. Te puedo ayudar con algo más?'); assert.equal(await va('h', 'ok', 'Aquí estamos.'), 'Aquí estamos.');
+  assert.equal(await va('d', 'gracias', 'Con gusto.'), 'Con gusto.'); assert.equal(await va('e', 'me llegó dañado', 'Lamento mucho lo ocurrido.', { persona: true }), 'Lamento mucho lo ocurrido.'); assert.equal(await va('f', 'hola', '¿Qué buscas?'), '¿Qué buscas?');
+});
