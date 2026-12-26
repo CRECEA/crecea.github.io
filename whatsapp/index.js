@@ -15,7 +15,7 @@ export const TIEMPOS = {
   guarda: 7 * 24 * H,   // conversación sin movimiento: se borra
 };
 const TOPE_DIA = 40, SOLO = { audio: VOZ, image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
-// Mientras la tienda duerme (NOCHE, «23-8») el bot solo avisa de que está fuera de horario; a la hora de abrir contesta lo que nadie haya contestado.
+// Mientras la tienda duerme (NOCHE, «22-8») el bot solo avisa de que está fuera de horario; a la hora de abrir contesta lo que nadie haya contestado.
 const FUERA = '¡Hola! Gracias por escribirnos. Por ahora estamos fuera de horario laboral, pero te responderemos con la brevedad posible. ¿Hay algo más que quieras dejarnos anotado?';
 // Devuelve null de día y, de noche, cuál noche es y cuándo se abre. Venezuela va siempre cuatro horas por detrás de UTC.
 export function noche(env, t = Date.now()) {
