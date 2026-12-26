@@ -5,6 +5,7 @@ import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS } from '../whatsapp/index.js';
 import { reparo } from '../whatsapp/charla.js';
 
+const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
 const bien = (respuesta, mas) => ({ respuesta, productos: [], no_hay: false, persona: false, ...mas });
 let reloj, enviados, ia, crecea, chats, env, falla; const real = Date.now; Date.now = () => reloj;
@@ -17,7 +18,7 @@ beforeEach(() => {
   env = { FIRMA: 'f', LLAVE: 'll', ZERNIO: 'z', CUENTA: 'cta', DUENOS: '+58 412-1112233', NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: '', SIN_PAUSA: true, PRECIOS: '{"Audífonos s88": 18}', AI: { run: async (m, o) => ({ response: await ia(o) }) },
     CRECEA: { fetch: async (u, o) => { const { params: q } = JSON.parse(o.body), r = await crecea[q.name](q.arguments); return Response.json({ jsonrpc: '2.0', id: 1, result: { isError: !!r.error, content: [{ type: 'text', text: r.error || JSON.stringify(r) }] } }); } } };
   env.CHAT = espacio(Chat); env.TIENDA = espacio(Tienda); chats = env.CHAT.os;
-  globalThis.fetch = async (u, o) => { if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
+  globalThis.fetch = async (u, o) => { if (u.endsWith('/fotos.json')) return Response.json(ALBUM); if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
 });
 test.after(() => { Date.now = real; });
 let n = 0;
@@ -236,4 +237,26 @@ test('una venta y un precio dictados se confirman por escrito', async () => {
 test('un audio que falla no se lleva por delante otra respuesta', async () => {
   await enciende(); const antes = globalThis.fetch; let malo = true; globalThis.fetch = async (u, o) => (String(u).includes('/media/') ? new Response(new Uint8Array(9), { status: malo ? 503 : 200 }) : antes(u, o)); const run = env.AI.run; env.AI.run = async (m, o) => (m.includes('whisper') ? { text: 'cuánto cuesta' } : run(m, o));
   ia = async () => bien('A'); falla = 4; await manda(msj('c', 'hola')); await pasa(70e3); await manda(voz('c')); await pasa(4e5); malo = false; await pasa(6e5); assert.equal(enviados.filter((x) => x[0] === 'c').length, 1); assert.equal((await chats.get('c').storage.get('pend')).length, 0);
+});
+test('envía las fotos del catálogo a quien las pide', async () => {
+  const cuerpos = [], antes = globalThis.fetch, F = 'https://t.com/assets/fotos/'; let malo = 0; globalThis.fetch = async (u, o) => { if (u.endsWith('/messages')) { const c = JSON.parse(o.body); if (c.attachmentUrl && malo) return new Response('no', { status: malo }); cuerpos.push([u.split('/').at(-2), c.attachmentUrl?.replace(F, '') || c.message, c.attachmentUrl && c.message, o.headers['idempotency-key']]); } return antes(u, o); };
+  const T9 = { id: 't', nombre: 'RELOJ T900', precio: '$10,00', quedan: 3 }; crecea.buscar_productos = () => ({ productos: [...PS, T9], metodos_de_pago: ['zinli'] }); await enciende(); cuerpos.length = 0;
+  let pide, esquema; const di = (t, fotos, mas) => { ia = async (o) => { pide = o.messages[0].content; esquema = o.response_format.json_schema.schema; return bien(t, { fotos, ...mas }); }; }, van = async (conv, t, k = 6e4) => { cuerpos.length = 0; await manda(msj(conv, t)); await pasa(k); return cuerpos.filter((x) => x[0] === conv).map((x) => x[1]); };
+  di('Claro, aquí te las paso.', [1]); assert.deepEqual(await van('c', 'tienes fotos del s88?'), ['Claro, aquí te las paso.', 's88-1.jpg', 's88-2.jpg', 's88-3.jpg']); assert.equal(new Set(cuerpos.map((x) => x[3])).size, 4); assert.match(pide, /AUDIFONOS S88 \|[^\n]*con fotos\n/);
+  // Ya enviadas: la pregunta siguiente no las repite, y si no las pide ni se le ofrece a la IA.
+  di('Están en {precio 1} los S88.', [1], { productos: [1] }); di('Los S88 están en {precio 1}.', [1], { productos: [1] }); assert.deepEqual(await van('c', 'y cuanto cuestan?'), ['Los S88 están en $18 BCV.']); assert.equal(esquema.properties.fotos, undefined); assert.doesNotMatch(pide, /\| con fotos/);
+  // De varios, una de cada uno con su nombre; nunca de un agotado.
+  di('Mira, aquí te paso las fotos.', [1, 2, 3, 3, 9]); await van('d', 'mandame imagenes'); assert.deepEqual(cuerpos.filter((x) => x[0] === 'd').map((x) => x.slice(1, 3)), [['Mira, aquí te paso las fotos.', undefined], ['s88-1.jpg', 'Audifonos S88 · $18 BCV'], ['s88-2.jpg', undefined], ['t900-1.jpg', 'Reloj T900']]);
+  di('Aquí te lo paso.', [3]); assert.deepEqual(await van('e', 'tienes video del t900?'), ['Aquí te lo paso.', 't900-2.mp4']);
+  // «¿De cuál?» · «Del S88» sigue valiendo; prometer fotos que no hay, no.
+  di('Claro, ¿de cuál?', []); await van('f', 'me envias fotos?'); di('Aquí van las fotos.', [1]); assert.equal((await van('f', 'del s88')).length, 4); di('Te paso las fotos.', []); assert.deepEqual(await van('g', 'fotos?'), ['¡Claro! ¿De cuál producto te gustaría ver fotos?']);
+  // Lo que encontró Codex: fotos de otro producto, la web tomada por promesa, «cómo es el pago» y el video repetido.
+  di('Aquí te las paso.', [3], { productos: [1] }); assert.ok(!(await van('j', 'fotos del s88')).some((x) => x.includes('t900'))); di('Aquí te las paso.', [3]); assert.ok(!(await van('k', 'fotos del s88')).some((x) => x.includes('t900')));
+  di('Aquí tienes la web para ver las fotos: https://t.com', []); assert.deepEqual(await van('l', 'fotos de todo'), ['Aquí tienes la web para ver las fotos: https://t.com']);
+  di('Puedes pagar por pago móvil.', [1]); assert.equal((await van('m', 'como es el pago del s88?')).length, 1); assert.equal(esquema.properties.fotos, undefined);
+  di('Aquí te las paso.', [3]); assert.deepEqual(await van('e', 'ahora fotos del t900'), ['Aquí te las paso.', 't900-1.jpg']);
+  // Una foto rechazada no impide contestar; un fallo pasajero se reintenta con las mismas claves.
+  malo = 400; di('Aquí te las paso.', [1]); assert.deepEqual(await van('h', 'fotos del s88'), ['Aquí te las paso.']); malo = 503; await van('i', 'fotos del s88', 3e4); malo = 0; const k = cuerpos.find((x) => x[0] === 'i')[3]; await pasa(3e5); const mios = cuerpos.filter((x) => x[0] === 'i'); assert.deepEqual(mios.map((x) => x[3]), [k, k, `${k}-0`, `${k}-1`, `${k}-2`]);
+  // El dueño también, y en modo cliente.
+  assert.match(await dile('sin fotos'), /Todos tienen/); cuerpos.length = 0; await dile('mandame fotos del s88', { accion: 'productos', texto: 's88' }); assert.ok(cuerpos.some((x) => x[1] === 's88-1.jpg')); await dile('/cliente'); di('Aquí te las paso.', [1]); assert.equal((await van('yo', 'fotos del s88')).length, 4); await manda(msj('c', 'x', { text: '', attachments: [{ type: 'image' }] })); await pasa(6e4); assert.doesNotMatch(pide, /quiere ver fotos/);
 });

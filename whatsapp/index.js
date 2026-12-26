@@ -1,5 +1,5 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
-import { atiende, atiendeDueno } from './charla.js';
+import { anotadas, atiende, atiendeDueno } from './charla.js';
 import { escucha, VOZ } from './voz.js';
 import { plano, usd, bs, usdABs, verTasa } from '../app/logica.js';
 
@@ -21,6 +21,15 @@ const MODO = /^\s*(?:\/\s*|(?:modo|barra)\s+)(cliente|admin|administrador|due[n�
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
 // Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
+// Fotos del catálogo de cada producto: la web publica assets/fotos/fotos.json, { "nombre": ["archivo.jpg"] }. Si no carga, el bot sigue sin fotos.
+let album = { en: 0, de: {} };
+async function fotosDe(env) {
+  if (Date.now() - album.en < 10 * MIN) return album.de;
+  const base = `${env.WEB}/assets/fotos/`;
+  try { const r = await fetch(`${base}fotos.json`, { signal: AbortSignal.timeout(8 * S) }); if (!r.ok) throw new Error(r.status); const de = {}; for (const [k, v] of Object.entries(await r.json())) de[nombreFijo(k)] = v.filter((x) => /^[\w-]+\.(jpg|png|mp4)$/.test(x)).map((x) => base + x); album = { en: Date.now(), de }; }
+  catch (x) { console.error('Fotos:', x?.message); album.en = Date.now() - 9 * MIN; }
+  return album.de;
+}
 const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = nombreFijo(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
 const tienda = (env) => obj(env.TIENDA, 'tienda');
 
@@ -116,6 +125,15 @@ export class Chat {
     const cambia = (x) => { if (!dicho.has(x.id)) return x; const { audio, ...r } = x, t = dicho.get(x.id); return t ? { ...r, t: r.t.replace(VOZ, () => t), ...(audio && { voz: t }) } : r; };
     await this.s.put({ pend: ((await this.s.get('pend')) || []).map(cambia), charla: ((await this.s.get('charla')) || []).map(cambia) }); return pend.map(cambia);
   }
+  // Con la misma clave, Zernio no repite lo que ya salió. Una foto que no se puede enviar no estropea la respuesta.
+  async envia(conv, sal) {
+    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave);
+    for (const [i, f] of (sal.fotos || []).entries()) {
+      try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, attachmentUrl: f.url, attachmentType: f.tipo, ...(f.pie && { message: f.pie }) }, `${sal.clave}-${i}`); }
+      catch (x) { if (!/^Zernio 4(?!09|29)/.test(x?.message)) throw x; console.error(x.message); }
+    }
+    await this.anota(anotadas(sal.fotos, sal.texto));
+  }
   async anota(t) { await this.s.put('charla', [...((await this.s.get('charla')) || []), { id: crypto.randomUUID(), de: 'tienda', t, ts: Date.now() }].slice(-24)); }
 
   async alCliente(conv, pend) {
@@ -136,7 +154,7 @@ export class Chat {
       const y = await tienda(this.env)('estado'), z = await this.s.get('salida'); if (z?.clave !== sal.clave || (!sal.intentada && !mismos((await this.s.get('pend')) || [], pend))) return;
       if (!y.encendido || y.humano + TIEMPOS.dentro > Date.now()) return this.s.setAlarm(Date.now() + S);
       await this.s.put('salida', { ...sal, intentada: true });
-      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto); await this.s.put('hoy', { dia, n: n + 1 });
+      await this.envia(conv, sal); await this.s.put('hoy', { dia, n: n + 1 });
     }
     await this.quita(sal.para); if (sal.persona) await this.avisa(conv, 'Te necesita').catch((x) => console.error(x?.message));
   }
@@ -145,7 +163,7 @@ export class Chat {
   // Contesta como a un cliente, sin enviarle nada a nadie más.
   async ensaya(texto) {
     const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
-    await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); return `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`;
+    await this.s.put('ensayo', [...ens, { de: 'tienda', t: anotadas(a.fotos, a.texto || '(no contesto)'), ts: Date.now() }].slice(-16)); return { fotos: a.fotos, texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}` };
   }
   async alDueno(conv, pend) {
     const modo = (await this.s.get('modo')) || 0, cliente = pend[0].ts - modo < TIEMPOS.modo; if (!(await this.s.get('salida'))) pend = await this.oye(conv, cliente ? pend : pend.slice(0, 1));
@@ -167,13 +185,13 @@ export class Chat {
       } else if (pasa) { await this.s.delete(['modo', 'ensayo']); r = { texto: `${cliente ? 'Modo administrador: ya puedes anotar ventas, ver el inventario y enseñarme.' : 'Ya estás en modo administrador.'}`, conserva: !cliente, cierra: cliente }; }
       else if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', conserva: true }; }
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
-      else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { texto: t, cierra: true }; }
+      else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { ...t, cierra: true }; }
       else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
       else if (guardada && p.voz && acepta) r = { texto: `Para ${guardada.anula ? 'anular' : 'guardar'} la venta necesito que me lo escribas: SÍ.`, conserva: true };
       else if (dictado && acepta && !repite) r = { texto: 'Por seguridad, ese precio confírmalo por escrito. Mándame otra vez el precio y después escribe SÍ.', conserva: true };
       else if (guardada && !prop) r = { texto: `Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta: SÍ o NO.`, conserva: true };
       else if (orden === 'estado') { const t = await tienda(this.env)('estado'); r = { texto: `Clientes: ${t.encendido ? 'encendido' : 'apagado'}.${t.humano + TIEMPOS.dentro > Date.now() ? ' Ahora mismo callado porque alguien de ustedes escribió hace poco.' : ''}`, propuesta: prop }; }
-      else if (prueba) r = { texto: await this.ensaya(texto.slice(prueba[0].length)), propuesta: prop };
+      else if (prueba) r = { ...(await this.ensaya(texto.slice(prueba[0].length))), propuesta: prop };
       else {
         // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
         const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { anula: guardada?.anula, dictado: !!p.voz }));
@@ -188,7 +206,7 @@ export class Chat {
       // La propuesta nueva no se puede confirmar hasta que su resumen se haya entregado.
       if (!r.conserva && r.propuesta !== guardada?.codigo) await this.s.delete('propuesta');
     }
-    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto);
+    await this.envia(conv, sal);
     if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now(), anula: !!sal.anula });
     if (sal.dictado) await this.s.put('dictado', { t: sal.dictado, vista: Date.now() });
     await this.quita(sal.van || [p]);
@@ -202,7 +220,7 @@ export class Chat {
     await this.s.put('aviso', Date.now());
   }
   async saber() {
-    const pide = obj(this.env.TIENDA, 'tienda'), base = inicial(this.env), k = await pide('saber');
+    const pide = obj(this.env.TIENDA, 'tienda'), base = inicial(this.env), [k, album] = await Promise.all([pide('saber'), fotosDe(this.env)]); k.fotos = (p) => album[nombreFijo(p.nombre)] || [];
     // Precio en bolívares a tasa BCV; null si nadie lo ha puesto. El de divisas es el de Crecea.
     k.centavos = (p) => k.precios[p.id] ?? base[nombreFijo(p.nombre)] ?? 0; k.bcv = (p) => (k.centavos(p) > 0 ? `${redondo(usd(k.centavos(p)))} BCV` : null);
     k.bs = (p, tasa) => (tasa && k.centavos(p) > 0 ? bs(usdABs(k.centavos(p), Math.round(tasa * 1e4))) : null);
@@ -211,7 +229,7 @@ export class Chat {
   }
   // Datos de la tienda y productos con sus tres precios. En bolívares, solo con la tasa de hoy.
   async catalogo(saber) { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); const t = Math.round((n.tasa_de_hoy || 0) * 1e4), { NOMBRE, CATALOGO, WEB, DATOS } = this.env;
-    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null }, n.productos.map((p) => ({ nombre: p.nombre, quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: saber.bs(p, n.tasa_de_hoy) }))]; }
+    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null }, n.productos.map((p) => ({ nombre: p.nombre, quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: saber.bs(p, n.tasa_de_hoy), fotos: saber.fotos(p) }))]; }
   async crecea(name, a) {
     const r = await this.env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${this.env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
     if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);

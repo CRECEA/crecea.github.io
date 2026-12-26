@@ -13,6 +13,17 @@ async function piensa(ia, system, charla, nombre, schema, otra = true) {
 }
 const obj = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties }), txt = { type: 'string' }, si = { type: 'boolean' }, nada = (type) => ({ type: [type, 'null'] });
 
+// Pide ver algo. «[imagen]» es una foto que mandó el cliente, no una petición.
+const PIDE_FOTOS = /\bfotos?\b|fotograf|im[aá]gen|\bv[ií]deos?\b|mu[eé]str|ens[eé][ñn]a(?:me|r)|\bver(?:l[oa]s?)\b|c[oó]mo (?:es|son|se ven?)\b(?!.*(?:pag|env[ií]|entreg|garant|compr|pedido|horario|direcci|ubica|apart|cambio|funciona))/i, pideVer = (t) => PIDE_FOTOS.test(t.replace(/\[[^\]]*\]/g, ' '));
+const MAX_FOTOS = 4, esVideo = (u) => /\.mp4$/i.test(u), VISTAS = '[Fotos enviadas';
+const bonito = (p) => { let t = p.nombre.toLowerCase().replace(/\s+/g, ' ').trim(); for (const m of modelos(p)) t = t.replace(new RegExp(`\\b${m}\\b`, 'i'), m); return t[0].toUpperCase() + t.slice(1); };
+// De uno solo, hasta tres; de varios, repartidas y cada una con su nombre y su precio. El video, solo a quien lo pide.
+function elige(ps, video) {
+  ps = ps.filter((p) => p.fotos?.length).slice(0, MAX_FOTOS); const cada = ps.length === 1 ? 3 : ps.length === 2 ? 2 : 1;
+  return ps.flatMap((p) => (video && p.fotos.some(esVideo) ? p.fotos.filter(esVideo).slice(0, 1) : p.fotos.filter((u) => !esVideo(u)).slice(0, cada)).map((url, i) => ({ url, tipo: esVideo(url) ? 'video' : 'image', pie: ps.length > 1 && !i ? `${bonito(p)}${p.precio ? ` · ${p.precio}` : ''}` : '' })));
+}
+export const anotadas = (fotos, t) => (fotos?.length ? `${t}\n${VISTAS}]` : t);
+
 const ORDEN_CLIENTE = (d, ps, notas, ahora) => `Atiendes el WhatsApp de ${d.NOMBRE}. Hoy es ${horaVE(ahora)} en Venezuela.
 
 Cómo escribes:
@@ -30,8 +41,9 @@ Qué puedes decir:
 - Solo lo que está en estos datos, en lo que te enseñó la tienda y en la lista. Si algo no aparece (características, colores, tiempo de entrega, costo del envío), no lo inventes: di que lo consultas y pon "persona" en true.
 - Da siempre el precio cuando pregunten por un producto, y escríbelo SIEMPRE como {precio N}, donde N es el número de ese producto en la lista; el sistema lo cambia por el precio real, que ya lleva «BCV»: no escribas tú «BCV» ni «al detal». Nombra el producto justo antes de su precio, en la misma frase. Nunca escribas tú la cifra ni el signo $. No calcules tú bolívares, totales ni descuentos: eso lo confirma una persona. Si el producto dice "sin precio", di que confirmas el precio y pon "persona" en true.
 ${ps.some((p) => p.divisas) ? `- El precio de siempre es {precio N}, para quien paga en bolívares. Pagando en divisas (efectivo en dólares, Binance o Zinli) hay otro precio, desde una sola unidad: es el mismo que "al mayor". Se escribe {divisas N}. Si preguntan por divisas, por esas formas de pago o por el precio al mayor, dalo y aclara que es desde 1 unidad pagando en divisas. Nunca des {divisas N} a quien paga en bolívares.\n` : ''}${ps.some((p) => p.bolivares) ? `- El cliente habló de bolívares: si pregunta cuánto es en bolívares, da SIEMPRE el monto del producto del que hablan con {bolivares N}, que ya lleva «Bs», y di que es a la tasa BCV de hoy ("Los audífonos S88 serían {bolivares 4} a la tasa BCV de hoy"). No basta con decirle la tasa. La tasa de hoy se escribe {tasa}. Sale de {precio N}, nunca del precio en divisas.\n` : ''}- Si lo que piden está AGOTADO o no está en la lista, di que por el momento no hay y ofrece en el mismo mensaje un producto parecido que sí esté disponible, con su {precio N}. Del agotado no digas el precio. Si no hay nada parecido, invita a revisar el catálogo: ${d.CATALOGO}. Pon "no_hay" en true.
-- Si piden el catálogo, fotos o varios modelos, comparte la página web, donde se ven todos con fotos: ${d.WEB}. Puedes nombrar antes dos o tres. Si prefieren verlo en WhatsApp: ${d.CATALOGO}. Tú no puedes enviar fotos: no las ofrezcas.
-- Si piden algo económico, ofrece primero lo de menor precio que tenga sentido para lo que buscan.
+- Si piden el catálogo o varios modelos, comparte la página web, donde se ven todos con fotos: ${d.WEB}. Puedes nombrar antes dos o tres. Si prefieren verlo en WhatsApp: ${d.CATALOGO}.
+${ps.some((p) => p.fotos) ? `- Parece que el cliente quiere ver fotos. Si es así, pon en "fotos" los números de los productos que quiere ver, como mucho ${MAX_FOTOS}, solo disponibles y que digan "con fotos": el sistema las envía justo después de tu mensaje. Di algo breve como "Claro, aquí te las paso". Si pide de un tipo ("fotos de los relojes"), elige tú algunos. Si no se sabe de cuál, pregúntaselo y deja "fotos" vacío. Si ese producto no tiene fotos, díselo y comparte la web. No digas de qué color ni cómo es lo que se ve: tú no ves las fotos.
+- Videos: solo los hay de los productos que dicen "con video". Si pide video de otro, envíale las fotos, di que por ahora tienes fotos y que consultas si hay video, y pon "persona" en true.\n` : `- No digas que envías fotos en este mensaje. Si quieren verlas, que te las pidan.\n`}- Si piden algo económico, ofrece primero lo de menor precio que tenga sentido para lo que buscan.
 - No digas cuántas unidades quedan.
 - Cuando quieran comprar, pregunta lo que falte (cuál, cuántos, ciudad, forma de pago) y di que enseguida alguien del equipo confirma el pedido. Pon "persona" en true. No menciones formas de pago que no estén en los datos, no des datos de pago que no estén en lo que te enseñó la tienda, no confirmes pagos ni apartes productos.
 - Reclamos, garantías, cambios, pagos ya hechos, imágenes, o si piden hablar con alguien: "persona" en true.
@@ -43,7 +55,7 @@ En "productos" pon el número de cada producto de la lista que nombres en tu res
 Datos de la tienda: ${d.DATOS} Web: ${d.WEB}
 ${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}
 Lista de productos:
-${ps.map((p, i) => `${i + 1}. ${p.nombre} | ${p.precio || 'sin precio'}${p.divisas ? ` | en divisas ${p.divisas}` : ''} | ${p.quedan > 0 ? 'disponible' : 'AGOTADO'}`).join('\n')}`;
+${ps.map((p, i) => `${i + 1}. ${p.nombre} | ${p.precio || 'sin precio'}${p.divisas ? ` | en divisas ${p.divisas}` : ''} | ${p.quedan > 0 ? 'disponible' : 'AGOTADO'}${p.quedan > 0 && p.fotos?.length ? ` | con ${p.fotos.some(esVideo) ? 'fotos y video' : 'fotos'}` : ''}`).join('\n')}`;
 
 // Los modelos (S88, T900) que solo tiene un producto sirven para reconocerlo en el texto aunque la IA no lo declare.
 const modelos = (p) => (p.nombre.match(/\b[a-z]+\d\w*\b/gi) || []).map((m) => m.toUpperCase());
@@ -116,22 +128,37 @@ export function reparo(r, ps, d, notas = [], pregunta = '') {
   return null;
 }
 // El precio en divisas ni se le enseña a la IA hasta que el cliente habla de pagar así o al mayor. El de bolívares, igual.
+function ajenas(r, ps, dicho) {
+  const de = r.fotos.map((n) => ps[n - 1]).filter(Boolean), son = [...new Set([...r.productos, ...marcas(r.respuesta)])].map((n) => ps[n - 1]);
+  if (son.length && !de.some((p) => son.includes(p))) return true;
+  const pedidos = ps.filter((p) => modelos(p).some((m) => nombra(dicho, m))), ks = claves(dicho);
+  return pedidos.length > 0 && !de.some((p) => pedidos.includes(p) || parecido(p, ks).puntos);
+}
+const PROMETE = /\b(?:aqu[ií]|ah[ií])\s+(?:te\s+)?(?:van?|las?|los?|tienes|est[aá]n?)\b[^.!?\n]*\b(?:paso|dejo|env[ií]o|mando|fotos?|im[aá]gen(?:es)?)\b|\bte\s+(?:l[ao]s?\s+)?(?:paso|dejo|env[ií]o|mando|muestro)\s+(?:(?:l?[aou]n?[ao]?s?|algunas|sus)\s+)?(?:fotos?|im[aá]gen(?:es)?|videos?)\b/i;
 const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
-  const pide = charla.some((x) => x.de === 'cliente' && PIDE_DIVISAS.test(x.t)), bs = charla.some((x) => x.de === 'cliente' && PIDE_BS.test(x.t)), ps = todos.map((p) => ({ ...p, ...(!pide && { divisas: null }), ...(!bs && { bolivares: null }) }));
-  const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si }); let nota = '';
+  const suyos = charla.filter((x) => x.de === 'cliente').slice(-2), ultima = charla.filter((x) => x.de === 'tienda').at(-1)?.t || '';
+  // «Mándame fotos» · «¿De cuál?» · «Del S88»: vale lo que pidió antes, si aún no se le enviaron.
+  const ver = pideVer(suyos.at(-1)?.t || '') || (suyos.length > 1 && pideVer(suyos[0].t) && !ultima.includes(VISTAS));
+  const pide = charla.some((x) => x.de === 'cliente' && PIDE_DIVISAS.test(x.t)), bs = charla.some((x) => x.de === 'cliente' && PIDE_BS.test(x.t)), ps = todos.map((p) => ({ ...p, ...(!pide && { divisas: null }), ...(!bs && { bolivares: null }), fotos: ver ? p.fotos || [] : null }));
+  const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si, ...(ver && { fotos: { type: 'array', items: { type: 'integer' } } }) }); let nota = '', sinFoto = false;
   for (let i = 0; i < 2; i++) {
     const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' '));
-    if (malo) { nota = `\n\nTu intento anterior no se pudo enviar porque ${malo}. Corrígelo.`; continue; }
-    let texto = r.respuesta.trim();
+    const van = ver && Array.isArray(r?.fotos) ? elige([...new Set(r.fotos)].map((n) => ps[n - 1]).filter((p) => p?.quedan > 0), /v[ií]deo/i.test((pideVer(suyos.at(-1).t) ? suyos.at(-1) : suyos[0]).t)) : [];
+    // Las fotos son del producto del que se habla: el que nombra la respuesta o el modelo que escribió el cliente.
+    const otras = van.length && ajenas(r, ps, suyos.map((x) => x.t).join(' '));
+    sinFoto = !malo && !van.length && PROMETE.test(r.respuesta) && !r.respuesta.includes(d.WEB) && !r.respuesta.includes(d.CATALOGO);
+    if (malo || otras || sinFoto) { nota = `\n\nTu intento anterior no se pudo enviar porque ${malo || (otras && 'las "fotos" son de un producto distinto del que se habla') || 'dijiste que envías fotos y no hay ninguna que enviar: pon el producto en "fotos" si dice «con fotos»; si no se sabe de cuál, solo pregúntalo; si no tiene, díselo y comparte la web'}. Corrígelo.`; continue; }
+    let texto = r.respuesta.replace(/\[\s*fotos?[^\]]*\]/gi, '').trim();
     // Si no hay, siempre se ofrece otro o el catálogo, aunque el modelo se olvide. Vale como otro el que va con su precio.
     if (texto && r.no_hay && !texto.includes(d.CATALOGO) && !texto.includes(d.WEB) && !marcas(texto).length) texto += `\n\nTe dejo el catálogo por si quieres ver lo que tenemos: ${d.CATALOGO}`;
     for (const m of new Set(ps.flatMap(modelos))) texto = texto.replace(new RegExp(`(?<![\\w/.])${m}\\b`, 'gi'), m);
     texto = texto.replace(MARCA, (m, cual, i, pos, todo) => { const v = ps[i - 1][cual.toLowerCase()]; if (cual.toLowerCase() !== 'divisas') return v;
       // El precio en divisas siempre sale diciendo que lo es.
       const frase = `${todo.slice(0, pos).split(/[.!?\n]/).at(-1)} ${todo.slice(pos + m.length).split(/[.!?\n]/)[0]}`.replace(MARCA, ' '); return /\bdivisas\b/i.test(frase) ? v : `${v} en divisas`; }).replace(LA_TASA, d.TASA).replace(/\bBs\.?\s+Bs\b/g, 'Bs').replace(/\s*\(?\bal detal\b\)?/gi, '').replace(/BCV\s+(?:a\s+(?:la\s+)?)?(?:tasa\s+)?(?:del?\s+)?BCV/g, 'BCV');
-    return { texto, persona: r.persona === true };
+    return { texto: texto || (van.length ? 'Aquí te las paso.' : ''), persona: r.persona === true, ...(van.length && { fotos: van }) };
   }
+  if (sinFoto && ver) return { texto: '¡Claro! ¿De cuál producto te gustaría ver fotos?', persona: false };
   return { texto: 'Déjame confirmarlo y te escribo por aquí.', persona: true };
 }
 
@@ -139,7 +166,7 @@ const ORDEN_DUENO = (n, ahora) => `Conviertes lo que escribe el dueño de un neg
 "accion":
 - "vender": cuenta una venta que hizo. Usa toda la conversación para completar los datos: si antes faltaba algo y ahora lo dice (por ejemplo, solo "binance" o "eran 2"), júntalo con el producto, la cantidad y el precio que ya había dicho. "un" o "una" es cantidad 1.
 - "ventas": pregunta cuánto o qué vendió. Pon "desde" y "hasta" (AAAA-MM-DD).
-- "productos": pregunta por precios, existencias o inventario ("cuántos quedan", "qué hay", "qué se acabó"). Si pregunta por algún producto, pon SIEMPRE en "texto" sus palabras, en singular ("cuántos s88 quedan" es "s88"; "qué relojes hay" es "reloj"); solo si pregunta por todo el inventario, null. "filtro": "agotados" si quiere lo que se acabó, "pocos" si quiere lo que se está acabando, "todos" en lo demás.
+- "productos": pregunta por precios, existencias o inventario, o pide fotos de un producto ("cuántos quedan", "qué hay", "qué se acabó"). Si pregunta por algún producto, pon SIEMPRE en "texto" sus palabras, en singular ("cuántos s88 quedan" es "s88"; "qué relojes hay" es "reloj"); solo si pregunta por todo el inventario, null. "filtro": "agotados" si quiere lo que se acabó, "pocos" si quiere lo que se está acabando, "todos" en lo demás.
 - "precio": enseña o corrige el precio que hay que decir a los clientes ("el S88 cuesta 18", "sube el T900 a 20"). No es una venta ni una pregunta. En "productos" pon cada producto con su "precio".
 - "nota": enseña cómo atender a los clientes: un dato de la tienda o de un producto, una regla, o corrige una respuesta de prueba ("los domingos no trabajamos", "si preguntan por delivery di que…", "no digas tanto X"). En "nota" escribe la instrucción completa, que se entienda sola, con sus mismas palabras y sin cambiar ni añadir datos.
 - "olvidar": pide borrar algo que enseñó. Pon su "numero".
@@ -179,7 +206,7 @@ Enseñarme a atender:
 • «El S88 cuesta 18» cambia el precio BCV que digo
 • «Aprende: los domingos no hacemos entregas»
 • «lo aprendido» y «olvida 3»
-• «sin precio» te dice a cuáles les falta el BCV
+• «sin precio» y «sin fotos» te dicen a cuáles les falta
 
 Clientes:
 • «/cliente» para hablarme como un cliente y «/admin» para volver
@@ -197,7 +224,7 @@ const fila = (p, saber, tasa) => `${p.nombre}: ${quedan(p)} · ${saber.bcv(p) ||
 const cercanos = (ps, texto) => { const ks = claves(texto), xs = ps.map((p) => ({ p, puntos: parecido(p, ks).puntos })), max = Math.max(0, ...xs.map((x) => x.puntos)); return max ? xs.filter((x) => x.puntos === max).map((x) => x.p) : []; };
 const aprendido = (notas) => (notas.length ? `Esto es lo que me enseñaste:\n${corta(notas.map((x) => `${x.n}. ${x.t}`))}\n\nPara quitar una: «olvida ${notas[0].n}».` : 'Todavía no me has enseñado nada. Escribe, por ejemplo: «Aprende: los domingos no hacemos entregas».');
 
-// Contesta al dueño. `usa(herramienta, datos)` llama a Crecea; `saber` es lo que le han enseñado: { notas, bcv(producto), bs(producto, tasa), cambia(datos) }. 
+// Contesta al dueño. `usa(herramienta, datos)` llama a Crecea; `saber` es lo que le han enseñado: { notas, bcv(producto), bs(producto, tasa), fotos(producto), cambia(datos) }. 
 // Devuelve { texto, propuesta }: una venta solo se guarda con un «sí» escrito por él.
 export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
   const dice = plano(charla.at(-1).t).replace(/[^\p{L}\p{N} ]/gu, '').trim();
@@ -212,6 +239,7 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
   if (/^(lo aprendido|que (sabes|aprendiste|has aprendido|te (he|hemos) ensenado)|notas)$/.test(dice)) return { texto: aprendido(saber.notas) + pendiente, propuesta };
   const borra = /^(?:olvida|borra|quita|elimina)(?: la| el)?(?: nota| numero)? (\d+)$/.exec(dice); if (borra) return olvida(+borra[1]);
   const n = await usa('buscar_productos', {}); if (n.error) return { texto: claro(n.error), propuesta };
+  if (/^(sin fotos?|(que|cuales) no tienen fotos?|faltan fotos)$/.test(dice)) { const xs = n.productos.filter((p) => !saber.fotos(p).length); return { texto: (xs.length ? `De estos no tengo fotos para los clientes:\n${corta(xs.map((p) => `• ${p.nombre}`))}` : 'Todos tienen fotos.') + pendiente, propuesta }; }
   if (/^(sin precio|(que|cuales) (no tienen|les falta el) precio|faltan precios)$/.test(dice)) { const xs = n.productos.filter((p) => !saber.bcv(p)); return { texto: (xs.length ? `A estos les falta el precio BCV. Si un cliente pregunta, digo que lo confirmo y te aviso:\n${corta(xs.map((p) => `• ${p.nombre}`))}\n\nDime, por ejemplo: «${xs[0].nombre} cuesta 10».` : 'Todos tienen su precio BCV.') + pendiente, propuesta }; }
   // La IA a veces escribe «null» como texto, o reconoce la venta sin decir de qué: entonces se le pregunta otra vez.
   const lee = async () => { const x = await entiende(ia, n, charla); for (const k in x) if (typeof x[k] === 'string' && /^\s*(null|ninguna?)?\s*$/i.test(x[k])) x[k] = null; return x; };
@@ -277,7 +305,7 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
     if (o.texto) { const r = await usa('buscar_productos', { texto: o.texto }); if (r.error) return { texto: claro(r.error) + pendiente, propuesta }; ps = r.productos.length ? r.productos : cercanos(ps, o.texto); if (!ps.length) return { texto: `No encontré «${o.texto}».${pendiente}`, propuesta }; }
     if (o.filtro === 'agotados') ps = ps.filter((p) => p.quedan <= 0); else if (o.filtro === 'pocos') ps = ps.filter((p) => p.quedan > 0 && p.quedan <= POCOS);
     if (!ps.length) return { texto: (o.filtro === 'agotados' ? 'No hay ninguno agotado.' : `No hay ninguno con ${POCOS} o menos.`) + pendiente, propuesta };
-    if (o.texto) { const enBs = PIDE_BS.test(dicho); return { texto: corta(ps.map((p) => fila(p, saber, enBs && n.tasa_de_hoy))) + (!enBs ? '' : n.tasa_de_hoy ? `\n\nTasa BCV de hoy: Bs ${verTasa(Math.round(n.tasa_de_hoy * 1e4))}.` : `\n\n${SIN_TASA}`) + pendiente, propuesta }; }
+    if (o.texto) { const enBs = PIDE_BS.test(dicho); return { texto: corta(ps.map((p) => fila(p, saber, enBs && n.tasa_de_hoy))) + (!enBs ? '' : n.tasa_de_hoy ? `\n\nTasa BCV de hoy: Bs ${verTasa(Math.round(n.tasa_de_hoy * 1e4))}.` : `\n\n${SIN_TASA}`) + pendiente, propuesta, ...(pideVer(dicho) && { fotos: elige(ps.map((p) => ({ ...p, precio: saber.bcv(p), fotos: saber.fotos(p) })), /v[ií]deo/i.test(dicho)) }) }; }
     const hay = ps.reduce((a, p) => a + Math.max(0, p.quedan), 0), titulo = o.filtro === 'agotados' ? `Agotados: ${ps.length}` : o.filtro === 'pocos' ? `Con ${POCOS} o menos: ${ps.length}` : `Inventario: ${ps.length} productos, ${hay} unidades`;
     return { texto: `${titulo}\n${corta(ps.map((p) => (o.filtro === 'agotados' ? `• ${p.nombre}` : `${p.nombre}: ${quedan(p)}`)))}${pendiente}`, propuesta };
   }
