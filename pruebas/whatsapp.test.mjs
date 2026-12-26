@@ -258,5 +258,51 @@ test('envía las fotos del catálogo a quien las pide', async () => {
   // Una foto rechazada no impide contestar; un fallo pasajero se reintenta con las mismas claves.
   malo = 400; di('Aquí te las paso.', [1]); assert.deepEqual(await van('h', 'fotos del s88'), ['Aquí te las paso.']); malo = 503; await van('i', 'fotos del s88', 3e4); malo = 0; const k = cuerpos.find((x) => x[0] === 'i')[3]; await pasa(3e5); const mios = cuerpos.filter((x) => x[0] === 'i'); assert.deepEqual(mios.map((x) => x[3]), [k, k, `${k}-0`, `${k}-1`, `${k}-2`]);
   // El dueño también, y en modo cliente.
-  assert.match(await dile('sin fotos'), /Todos tienen/); cuerpos.length = 0; await dile('mandame fotos del s88', { accion: 'productos', texto: 's88' }); assert.ok(cuerpos.some((x) => x[1] === 's88-1.jpg')); await dile('/cliente'); di('Aquí te las paso.', [1]); assert.equal((await van('yo', 'fotos del s88')).length, 4); await manda(msj('c', 'x', { text: '', attachments: [{ type: 'image' }] })); await pasa(6e4); assert.doesNotMatch(pide, /quiere ver fotos/);
+  assert.match(await dile('sin fotos'), /Todos tienen/); cuerpos.length = 0; await dile('mandame fotos del s88', { accion: 'productos', texto: 's88' }); assert.ok(cuerpos.some((x) => x[1] === 's88-1.jpg')); await dile('/cliente'); di('Aquí te las paso.', [1]); assert.equal((await van('yo', 'fotos del s88')).length, 4); await manda(msj('c', 'x', { text: '', attachments: [{ type: 'image' }] })); await pasa(6e4); assert.doesNotMatch(pide, /Parece que el cliente/);
+});
+test('lo que no sabe se lo pregunta a la tienda y le lleva la respuesta al cliente', async () => {
+  const antes = globalThis.fetch; let k = 0, malo = 0; globalThis.fetch = async (u, o) => { if (malo && u.includes('/c/messages')) return new Response('no', { status: malo }); const r = await antes(u, o); return r.ok && u.endsWith('/messages') ? Response.json({ data: { messageId: `w${++k}` } }) : r; };
+  let pide, dicta = { mensaje: 'Gracias por esperar, los S88 vienen en negro y blanco.' }, r = bien('Claro, lo consulto y te aviso, dame un momento.', { consulta: '¿De qué colores hay los S88?' });
+  const ias = async (o) => { const c = o.response_format.json_schema.name; if (c === 'mensaje') return dicta; if (c === 'orden') return orden({}); pide = o.messages[0].content; return r; };
+  const cita = async (t, id, conv = 'yo') => { const e = msj(conv, t); e.metadata = { quotedMessageId: id }; await manda(e); await pasa(3e3); return enviados.at(-1)[1]; }, llega = (conv) => enviados.filter((x) => x[0] === conv).map((x) => x[1]);
+  await enciende(); ia = ias; await manda(msj('c', 'que colores hay?')); await pasa(6e4); assert.equal(llega('c').length, 1); assert.match(llega('yo')[0], /^Pregunta n\.º 1 de Ana \(\+584240000000\):\n«¿De qué colores hay los S88\?»\nEscribió: «que colores hay\?»/);
+  // Insiste: la IA sabe que ya está preguntado y no se repite el aviso.
+  await manda(msj('c', 'y entonces?')); await pasa(6e4); assert.match(pide, /todavía no contesta: «¿De qué colores/); assert.equal(llega('yo').length, 1);
+  assert.match(await dile('preguntas'), /1\. Ana/); ia = ias; const id = "w3";
+  assert.match(await cita('negro y blanco', id), /^Listo, le respondí a Ana:\n«Gracias por esperar, los S88 vienen en negro y blanco\.»[^]*«aprende 1»/); assert.equal(llega('c').at(-1), dicta.mensaje); assert.equal((await chats.get('c').storage.get('charla')).at(-1).t, dicta.mensaje);
+  const van = llega('c').length; assert.match(await cita('rojo', id), /ya se la respondí/); assert.equal(llega('c').length, van); assert.match(await dile('aprende 1'), /^Aprendido[^]*negro y blanco/); ia = ias; await manda(msj('d', 'x')); await pasa(6e4); assert.match(pide, /la respuesta es: negro y blanco/);
+  // «responde 2: …», y si la IA cambia un número o un «no», van las palabras de la tienda.
+  dicta = { mensaje: 'Gracias por esperar, cuesta 5 dólares.' }; await dile('responde 2: 3 dólares'); assert.equal(llega('d').at(-1), '¡Gracias por esperar! 3 dólares'); await manda(msj('e', 'x')); await pasa(6e4); dicta = { mensaje: 'Sí hacemos envíos.' }; ia = ias; await dile('responde 3 no hacemos envíos'); assert.equal(llega('e').at(-1), '¡Gracias por esperar! no hacemos envíos');
+  assert.match(await dile('responde 99: hola'), /ninguna pregunta/); ia = ias;
+  // Un mensaje suelto se confirma antes de enviarlo.
+  await manda(msj('f', 'x')); await pasa(6e4); dicta = { mensaje: 'Gracias por esperar, solo rojo.' }; await manda(msj('yo', 'solo rojo')); await pasa(3e3); assert.match(enviados.at(-1)[1], /respuesta para Ana/); assert.equal(llega('f').length, 1); await pasa(3e3); await manda(msj('yo', 'sí')); await pasa(3e3); assert.equal(llega('f').at(-1), dicta.mensaje);
+  // Si alguien lo atiende desde el teléfono, la pregunta se cierra. Si promete consultar sin decir qué, se pregunta lo que escribió.
+  r = bien('Déjame consultarlo.'); await manda(msj('g', 'es original?')); await pasa(6e4); assert.match(llega('yo').at(-1), /«es original\?»/); await manda(nuestro('g', 'hola')); assert.match(await dile('responde 5: sí'), /ya atendió/); ia = ias; await pasa(TIEMPOS.dentro);
+  // Un rechazo de WhatsApp se le cuenta; un fallo pasajero se reintenta con la misma clave.
+  r = bien('Lo consulto y te aviso.', { consulta: 'otra' }); await manda(msj('c', 'otra')); await pasa(6e4); malo = 400; assert.match(await dile('responde 6: sí'), /no me dejó/); ia = ias; malo = 503; const antesDe = llega('c').length; await manda(msj('yo', 'responde 6: sí')); await pasa(3e3); malo = 0; await pasa(2e5); assert.equal(llega('c').length, antesDe + 1);
+  assert.match(await dile('/cliente'), /Modo cliente/); ia = ias; await manda(msj('yo', 'otra?')); await pasa(2e4); assert.match(enviados.at(-1)[1], /les preguntaría a ustedes: «otra»/);
+});
+test('si nadie de la tienda puede recibir la pregunta, sale con su siguiente mensaje', async () => {
+  await enciende(); await pasa(23.5 * 36e5); ia = async () => bien('Lo consulto y te aviso.', { consulta: '¿Trae cable?' }); await manda(msj('c', 'trae cable?')); await pasa(6e4); assert.deepEqual(enviados.map((x) => x[0]), ['c']);
+  assert.match(await dile('estado'), /^Pregunta n\.º 1 de Ana[^]*¿Trae cable\?/); assert.match(enviados.at(-2)[1], /^Clientes: encendido/); assert.doesNotMatch(await dile('estado'), /Pregunta/);
+});
+test('la pregunta va primero al primer número de la tienda', async () => {
+  env.DUENOS = '584249999999,584121112233'; await enciende(); const ella = (t) => msj('ella', t, { sender: { id: '584249999999', name: 'E' } }); await manda(ella('estado')); await pasa(3e3); enviados = [];
+  ia = async () => bien('Lo consulto y te aviso.', { consulta: 'a' }); await manda(msj('c', 'a?')); await pasa(6e4); assert.deepEqual(enviados.map((x) => x[0]), ['c', 'ella']);
+});
+test('lo que encontró Codex en las preguntas a la tienda', async () => {
+  const antes = globalThis.fetch; let k = 0; globalThis.fetch = async (u, o) => { const r = await antes(u, o); return u.endsWith('/messages') ? Response.json({ data: { messageId: `w${++k}` } }) : r; };
+  env.DUENOS = '584121112233,584249999999'; await enciende(); const de = (conv, t, id) => { const e = msj(conv, t, conv === 'el' ? { sender: { id: '584249999999' } } : {}); if (id) e.metadata = { quotedMessageId: id }; return e; };
+  // Seis preguntas sin nadie a quien avisar: salen de cinco en cinco y cada una en su mensaje.
+  await pasa(23.5 * 36e5); let q = 0; ia = async (o) => (o.response_format.json_schema.name === 'mensaje' ? { mensaje: 'x' } : bien('Lo consulto y te aviso.', { consulta: `duda ${++q}` })); for (let i = 1; i <= 6; i++) await manda(msj(`c${i}`, 'hola')); await pasa(6e4); enviados = [];
+  await manda(de('yo', 'estado')); await pasa(3e3); assert.equal(enviados.length, 6); assert.doesNotMatch(enviados[0][1], /Pregunta/); await manda(de('yo', 'estado')); await pasa(3e3); assert.equal(enviados.length, 8); assert.match(enviados[7][1], /n\.º 6/);
+  // Dos dueños contestan a la vez: al cliente le llega una sola.
+  enviados = []; await manda(de('yo', 'responde 1: rojo')); await manda(de('el', 'responde 1: azul')); await pasa(3e3); assert.equal(enviados.filter((x) => x[0] === 'c1').length, 1); assert.match(enviados.find((x) => x[0] === 'el')[1], /ya le contestó|ya se la respondí/);
+  // Si falla la Tienda después de un «sí» a lo dictado, el reintento no confirma la venta pendiente.
+  let ventas = 0; crecea.preparar_venta = () => ({ codigo: 'v1', propuesta: 'Venta', fecha: 'hoy', productos: ['1 S88'], total: '$15', pagos: [] }); crecea.confirmar = () => { ventas++; return { resultado: 'Guardada.' }; };
+  await dile('vendi un s88', { accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: null }], credito: true }); await chats.get('yo').storage.put('dictado', { t: 'responde 2: verde', vista: reloj }); await pasa(3e3);
+  ia = async () => ({ mensaje: 'x' }); const t = env.TIENDA.get; let rotas = 1; env.TIENDA.get = (n) => { const o = t(n); return { fetch: async (u, p) => { if (u.endsWith('/consulta') && rotas-- > 0) throw new Error('caída'); return o.fetch(u, p); } }; };
+  enviados = []; await manda(msj('yo', 'sí')); await pasa(2e5); assert.equal(ventas, 0); assert.equal(enviados.filter((x) => x[0].startsWith('c')).length, 1);
+  // Si falla al guardar la pregunta, se reintenta sin repetir nada al cliente.
+  ia = async () => bien('Lo consulto y te aviso.', { consulta: 'nueva' }); env.TIENDA.get = (n) => { const o = t(n); return { fetch: async (u, p) => { if (u.endsWith('/consulta') && p.body.includes('nueva') && rotas-- > -1) throw new Error('caída'); return o.fetch(u, p); } }; }; rotas = 0; enviados = []; await manda(msj('z', 'nueva?')); await pasa(2e5); assert.equal(new Set(enviados.filter((x) => x[0] === 'z').map((x) => x[2])).size, 1); assert.equal(enviados.filter((x) => /Pregunta/.test(x[1])).length, 1); assert.equal((await chats.get('z').storage.get('charla')).length, 2);
 });
