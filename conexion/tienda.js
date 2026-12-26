@@ -15,6 +15,9 @@ const lista = (x, max, que) => (Array.isArray(x) ? (x.length > max ? falla(`Son 
 async function leer(nube, mas = {}) {
   const n = await nube('asistente_leer', mas); if (!n) throw new Error('llave');
   if (!n.negocio) falla('Este negocio ya no existe en Crecea. Crea otra conexión desde Ajustes.');
+  // La tasa del BCV de hoy, aunque nadie haya abierto la app. Si no responde, queda la guardada.
+  const t = nube.tasa && n.negocio.tasaAuto !== false ? await nube.tasa(hoy()).catch((x) => void console.error(x?.message)) : null;
+  n.negocio.tasa = L.tasaVigente(n.negocio, t && { valor: t.valor, fecha: Date.now(), origen: 'oficial' }, inicio(hoy()));
   const ms = new Map(), vs = new Map(n.corregidas.map((v) => [v.id, v]));
   for (const m of n.movimientos) ms.set(m.producto_id, [...(ms.get(m.producto_id) || []), m]);
   n.productos = n.productos.map((p) => ({ ...p, stock: existencias(ms.get(p.id) || [], (id) => vs.get(id)) })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -34,7 +37,7 @@ const items = (v) => v.lineas.map((l) => `${l.cant} × ${l.nombre} a ${L.usd(l.p
 
 async function buscar(nube, { texto }) {
   const n = await leer(nube), r = tx(texto) ? parecidos(n.productos, tx(texto)) : n.productos, t = n.negocio.tasa;
-  return { negocio: n.negocio.nombre, tasa_guardada: t ? `Bs ${L.verTasa(t.valor)} por $, del ${cuando(t.fecha)}` : 'ninguna', metodos_de_pago: n.negocio.metodos, encontrados: r.length,
+  return { negocio: n.negocio.nombre, tasa_guardada: t ? `Bs ${L.verTasa(t.valor)} por $, del ${cuando(t.fecha)}` : 'ninguna', ...(t && hoy(t.fecha) === hoy() && { tasa_de_hoy: t.valor / 1e4 }), metodos_de_pago: n.negocio.metodos, encontrados: r.length,
     productos: r.slice(0, 200).map((p) => ({ id: p.id, nombre: p.nombre, precio: L.usd(p.detal), ...(n.negocio.mayor && p.mayor && { precio_mayor: L.usd(p.mayor) }), quedan: p.stock })) };
 }
 

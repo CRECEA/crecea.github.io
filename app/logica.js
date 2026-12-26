@@ -250,6 +250,19 @@ export function tasaDelDia(lista, dia) {
   return x && Date.parse(dia) - Date.parse(x.fecha) <= 10 * 864e5 ? { valor: Math.round(x.promedio * 1e4), fecha: x.fecha } : null;
 }
 
+// Consulta la tasa del BCV que rige ese día. DolarApi la publica con su fecha valor.
+export async function tasaOficial(dia) {
+  const r = await fetch('https://ve.dolarapi.com/v1/historicos/dolares/oficial', { signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error(`DolarApi ${r.status}`);
+  const x = tasaDelDia(await r.json(), dia);
+  // Ni el puente más largo pasa de cinco días: si es más vieja, la fuente está parada y no se da por buena.
+  return x && Date.parse(dia) - Date.parse(x.fecha) <= 5 * 864e5 ? x : null;
+}
+// La tasa que vale ahora: la escrita a mano hoy manda; si no, la oficial, salvo que el negocio la lleve a mano.
+export function tasaVigente(n, oficial, hoy) {
+  const t = n.tasa || null; if (n.demo || n.tasaAuto === false || !oficial || (t?.origen === 'manual' && t.fecha >= hoy) || (t?.origen === 'oficial' && t.fecha >= hoy && t.fecha > oficial.fecha)) return t;
+  return oficial.fecha >= hoy || oficial.fecha > (t?.fecha || 0) ? oficial : t;
+}
+
 // Vendido y ganancia van por fecha de venta; lo cobrado, por fecha de cada pago.
 export function resumen(ventas, desde, hasta) {
   const dentro = (f) => f >= desde && f < hasta;

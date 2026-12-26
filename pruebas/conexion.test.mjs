@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import * as L from '../app/logica.js';
+import { tasaOficial } from '../app/logica.js';
 import { existencias, valido } from '../app/fusion.js';
 import servidor from '../conexion/index.js';
 
@@ -15,7 +16,9 @@ const como = (rol, yo, fn) => db.transaction(async (t) => { await t.exec(`set lo
 const hash = async (s) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))).toString('hex');
 await db.exec(leer('../conexion/conexion.sql').replace(/= '[0-9a-f]{64}'/, `= '${await hash('pase')}'`)); const LL = `crc_${'a'.repeat(43)}`, LX = `crc_${'b'.repeat(43)}`;
 let espia = null;
+let bcv = null;
 globalThis.fetch = async (url, { body, headers }) => {
+  if (url.includes('dolarapi')) return bcv ? Response.json(bcv) : new Response('no', { status: 500 });
   assert.equal(headers.apikey, 'pub'); const f = url.split('/').at(-1), d = JSON.parse(body), ks = Object.keys(d); await espia?.(f);
   try { const r = await como('anon', '', (t) => t.query(`select public.${f}(${ks.map((k, i) => `${k} => $${i + 1}`)}) r`, ks.map((k) => (d[k] && typeof d[k] === 'object' ? JSON.stringify(d[k]) : d[k])))); return Response.json(r.rows[0].r); }
   catch (e) { return new Response(e.message, { status: 400 }); }
@@ -25,7 +28,7 @@ const usa = async (name, a = {}, llave) => { const r = await pide({ jsonrpc: '2.
 const sube = (yo, regs) => como('authenticated', yo, async (t) => (await t.query('select public.subir($1, $2) r', [yo, JSON.stringify(regs.map(([a, d, s = 0]) => ({ a, d, s, k: `${a}_${d.id}` })))])).rows[0].r);
 const todo = async (a, yo = U) => (await db.query('select d, s from public.registros where usuario = $1 and a = $2 order by s', [yo, a])).rows;
 const P = (id, nombre, detal, mas) => ({ id, negocio_id: 'neg', nombre, detal, costo: 777, mayor: null, codigo: '', categoria: '', ...mas }), M = (id, producto_id, cant) => ({ id, negocio_id: 'neg', producto_id, cant, motivo: 'inicial', origen: null, fecha: 1 });
-const ahora = Date.now(), neg = { id: 'neg', nombre: 'Tienda', metodos: ['efectivo_usd', 'pago_movil', 'zinli'], credito: true, tasa: { valor: 4000000, fecha: ahora }, logo: 'data:logo', clave: { huella: 'secreta' }, actualizado: 1 };
+const ahora = Date.now(), neg = { id: 'neg', nombre: 'Tienda', metodos: ['efectivo_usd', 'pago_movil', 'zinli'], credito: true, tasa: { valor: 4000000, fecha: ahora, origen: 'manual' }, logo: 'data:logo', clave: { huella: 'secreta' }, actualizado: 1 };
 await sube(U, [['negocios', neg], ['productos', P('p1', 'Audífonos S88', 1500)], ['productos', P('p2', 'Audífonos S99', 2000)], ['productos', P('p3', 'Cable', 300)], ['movimientos', M('m1', 'p1', 5)], ['movimientos', M('m2', 'p2', 1)], ['movimientos', M('m3', 'p3', 9)], ['productos', { ...P('otro', 'Ajeno', 100), negocio_id: 'neg2' }]]);
 await sube(X, [['negocios', { ...neg, id: 'negx', nombre: 'Otra' }]]);
 for (const [yo, n, ll] of [[U, 'neg', LL], [X, 'negx', LX]]) { const h = await hash(ll); await como('authenticated', yo, (t) => t.query('insert into public.conexiones (negocio, nombre, huella) values ($1, $2, $3)', [n, 'Claude', h])); }
@@ -41,6 +44,13 @@ test('protocolo: presentación, lista, llave y versiones', async () => {
 test('buscar no enseña costos, clave ni otros negocios', async () => {
   const r = await usa('buscar_productos'), t = JSON.stringify(r); assert.deepEqual(r.productos.map((p) => [p.nombre, p.precio, p.quedan]), [['Audífonos S88', '$15,00', 5], ['Audífonos S99', '$20,00', 1], ['Cable', '$3,00', 9]]);
   assert.ok(!/777|7,77|secreta|Ajeno|logo|costo/.test(t)); assert.equal((await usa('buscar_productos', {}, LX)).encontrados, 0);
+});
+test('usa la tasa del BCV de hoy aunque nadie abra la app, salvo la escrita hoy a mano', async () => {
+  const pon = async (mas) => sube(U, [['negocios', { ...neg, actualizado: Date.now(), ...mas }, (await todo('negocios')).find((r) => r.d.id === 'neg').s]]), dia = (n) => new Date(Date.now() - 4 * 36e5 - n * 864e5).toISOString().slice(0, 10), que = async () => (await usa('buscar_productos')).tasa_de_hoy;
+  const vieja = { valor: 3000000, fecha: Date.now() - 3 * 864e5, origen: 'manual' }; await pon({ tasa: vieja }); assert.equal(await que(), undefined);
+  bcv = [{ fecha: dia(1), promedio: 948.9664 }, { fecha: dia(-3), promedio: 999 }]; assert.equal(await que(), 948.9664);
+  assert.equal((await usa('preparar_venta', { productos: [{ producto: 'p3', cantidad: 1 }], pagos: [{ metodo: 'pago_movil' }] })).tasa, 'Bs 948,9664 por $'); assert.equal(await tasaOficial(dia(-9)), null);
+  await pon({ tasa: { ...vieja, fecha: Date.now() } }); assert.equal(await que(), 300); await pon({ tasa: vieja, tasaAuto: false }); assert.equal(await que(), undefined); await pon({}); bcv = null;
 });
 test('vender: propone, confirma una sola vez y guarda registros válidos para la app', async () => {
   assert.match((await usa('preparar_venta', { productos: [{ producto: 'audifonos', cantidad: 1 }], pagos: [] })).error, /puede ser: Audífonos S88.*S99/);

@@ -162,3 +162,8 @@ test('editar pagos en Bs partidos: nunca negativos y el que queda se recalcula',
   const r = L.editarVenta(v, datos(v, { pagos: [v.pagos[1], { metodo: 'zelle', monto: 500 }] }), P(), ctx(20)).venta; assert.deepEqual([r.pagos.map((p) => p.usd), L.saldo(r)], [[500, 500], 0]);
   let d = L.crearVenta({ ...x, pagos: [], credito: true, cliente_id: 'c' }, P(), ctx(10)).venta; for (let i = 0; i < 4; i++) d = L.abonar(d, { metodo: 'pago_movil', monto: 10050, tasa: t }, ctx(20)); assert.ok(L.usdEditados(d, [...d.pagos, { metodo: 'pago_movil', monto: 100 }], t).every((u) => u > 0));
 });
+test('la tasa oficial se pone sola, pero la escrita a mano hoy manda', () => {
+  const hoy = 1000, of = { valor: 5, fecha: 1500, origen: 'oficial' }, v = (n) => L.tasaVigente(n, of, hoy)?.valor;
+  assert.equal(v({ tasa: null }), 5); assert.equal(v({ tasa: { valor: 3, fecha: 900, origen: 'manual' } }), 5); assert.equal(v({ tasa: { valor: 3, fecha: 1600, origen: 'oficial' } }), 3); assert.equal(v({ tasa: { valor: 3, fecha: 1400, origen: 'oficial' } }), 5); assert.equal(v({ tasa: { valor: 3, fecha: 1100, origen: 'manual' } }), 3);
+  assert.equal(v({ tasaAuto: false, tasa: { valor: 3, fecha: 1 } }), 3); assert.equal(v({ demo: true, tasa: { valor: 3, fecha: 1 } }), 3); assert.equal(L.tasaVigente({ tasa: { valor: 3, fecha: 900 } }, { valor: 5, fecha: 800 }, hoy).valor, 3); assert.equal(L.tasaVigente({ tasa: null }, null, hoy), null);
+});

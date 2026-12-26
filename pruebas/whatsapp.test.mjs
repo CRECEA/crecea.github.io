@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS } from '../whatsapp/index.js';
 import { reparo } from '../whatsapp/charla.js';
 
-const PS = [{ nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
+const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
 const bien = (respuesta, mas) => ({ respuesta, productos: [], no_hay: false, persona: false, ...mas });
 let reloj, enviados, ia, crecea, chats, env, falla; const real = Date.now; Date.now = () => reloj;
 class Alma { constructor() { this.m = new Map(); this.a = null; }
@@ -14,7 +14,7 @@ class Alma { constructor() { this.m = new Map(); this.a = null; }
 const espacio = (Clase) => { const os = new Map(); return { os, idFromName: (n) => n, get: (n) => { if (!os.has(n)) { const storage = new Alma(); os.set(n, Object.assign(new Clase({ storage }, env), { storage })); } return { fetch: (u, o) => os.get(n).fetch(new Request(u, o)) }; } }; };
 beforeEach(() => {
   reloj = 1.8e12; enviados = []; falla = 0; ia = async () => bien('Hola'); crecea = { buscar_productos: () => ({ productos: PS, encontrados: 2, metodos_de_pago: ['zinli'] }) };
-  env = { FIRMA: 'f', LLAVE: 'll', ZERNIO: 'z', CUENTA: 'cta', DUENOS: '+58 412-1112233', NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: '', SIN_PAUSA: true, AI: { run: async (m, o) => ({ response: await ia(o) }) },
+  env = { FIRMA: 'f', LLAVE: 'll', ZERNIO: 'z', CUENTA: 'cta', DUENOS: '+58 412-1112233', NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: '', SIN_PAUSA: true, PRECIOS: '{"Audífonos s88": 18}', AI: { run: async (m, o) => ({ response: await ia(o) }) },
     CRECEA: { fetch: async (u, o) => { const { params: q } = JSON.parse(o.body), r = await crecea[q.name](q.arguments); return Response.json({ jsonrpc: '2.0', id: 1, result: { isError: !!r.error, content: [{ type: 'text', text: r.error || JSON.stringify(r) }] } }); } } };
   env.CHAT = espacio(Chat); env.TIENDA = espacio(Tienda); chats = env.CHAT.os;
   globalThis.fetch = async (u, o) => { if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
@@ -67,13 +67,13 @@ test('no deja salir precios, enlaces, bolívares ni existencias inventadas', asy
   assert.match(v('El HW9 en {precio 2}'), /AGOTADO/); assert.match(v('Tenemos S88 y HW9', { productos: [1, 2] }), /AGOTADO/); assert.match(v('Tenemos el HW9'), /AGOTADO/); assert.match(v('x', { productos: [9] }), /lista/); assert.match(v('Paga al 0412 1234567'), /teléfonos/);
   for (const t of ['El S88 cuesta 10', 'Los S88 te salen en 10 cada uno', 'Son diez dólares', 'Los S88 los tenemos en 12.']) assert.match(v(t, s88) || '', /cifra/, t); assert.match(v('Tenemos el HW9, no te preocupes'), /AGOTADO/); assert.match(v('No hay S88 rojos, pero tenemos el HW9'), /AGOTADO/); assert.equal(v('Los S88 vienen en 3 colores y es un cable 4 en 1', s88), null);
   await enciende(); ia = async () => bien('A $1', s88); await manda(msj('c', 'a $1?')); await pasa(6e4); assert.equal(enviados[0][1], 'Déjame confirmarlo y te escribo por aquí.');
-  ia = async () => bien('Los s88 están en {precio 1}.', s88); await manda(msj('d', 'precio?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $15.'));
+  ia = async () => bien('Los s88 están en {precio 1}.', s88); await manda(msj('d', 'precio?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $18 BCV.'));
 });
 test('si no hay y no ofrece nada, añade el catálogo', async () => {
   await enciende(); ia = async () => bien('Por el momento no hay.', { productos: [1, 2], no_hay: true }); await manda(msj('c', 'hw9?')); await pasa(6e4); assert.ok(enviados[0][1].includes(CAT));
 });
 test('una venta solo se guarda con el sí del dueño, y un cliente nunca llega a esa parte', async () => {
-  const orden = { accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 2, precio: null }], pagos: [{ metodo: 'zinli', monto: null }], credito: false, pregunta: null }, hechos = []; let pedido, nc = 0;
+  const orden = { accion: 'vender', productos: [{ producto: 'AUDIFONOS S88', cantidad: 2, precio: null }], pagos: [{ metodo: 'zinli', monto: null }], cliente: 'null', credito: false, pregunta: null }, hechos = []; let pedido, nc = 0;
   ia = async () => orden; crecea.preparar_venta = (a) => { pedido = a; return { propuesta: 'Registrar esta venta', fecha: 'hoy', productos: ['2 × S88'], total: '$30,00', pagos: ['Zinli $30,00'], codigo: `cod${++nc}` }; }; crecea.confirmar = (a) => { hechos.push(a.codigo); return { resultado: 'Venta n.º 5 registrada.' }; };
   await manda(msj('yo', 'vendi 2 s88 por zinli')); await pasa(2e3); assert.deepEqual(pedido, { productos: [{ producto: 'AUDIFONOS S88', cantidad: 2 }], pagos: [{ metodo: 'zinli' }] }); assert.match(enviados[0][1], /Total: \$30,00[\s\S]*Responde SÍ o NO/); assert.equal(hechos.length, 0);
   await manda(msj('yo', 'Sí!')); await pasa(2e3); assert.deepEqual(hechos, ['cod1']); assert.match(enviados[1][1], /Listo\. Venta n\.º 5/); await manda(msj('yo', 'no')); await pasa(2e3); assert.equal(hechos.length, 1);
@@ -115,4 +115,42 @@ test('una intervención atrasada no acorta el silencio de otra más reciente', a
 test('si un mensaje del dueño falla, se atiende el siguiente; y un dueño retirado no arrastra su charla', async () => {
   await enciende(); falla = 4; await manda(msj('yo', 'estado')); await manda(msj('yo', 'estado')); await pasa(2e6); assert.equal(enviados.length, 1);
   env.DUENOS = '1'; let visto; ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content); return bien('Hola'); }; await manda(msj('yo', 'buenas')); await pasa(6e4); assert.deepEqual(visto, ['buenas']);
+});
+const orden = (mas) => ({ accion: 'otra', productos: [], pagos: [], credito: false, filtro: 'todos', ...mas }), dile = async (t, o) => { if (o) ia = async () => orden(o); await manda(msj('yo', t)); await pasa(2e3); return enviados.at(-1)[1]; };
+test('da el precio BCV y el de divisas solo a quien pregunta por él', async () => {
+  await enciende(); let pide; const di = (t) => { ia = async (o) => { pide = o.messages[0].content; return bien(t, { productos: [1] }); }; };
+  di('Los S88 están en {precio 1} al detal.'); await manda(msj('c', 'precio de los s88')); await pasa(6e4); assert.equal(enviados.at(-1)[1], 'Los S88 están en $18 BCV.'); assert.doesNotMatch(pide, /\$15|divisas N/);
+  di('Los S88 en divisas están en {divisas 1}.'); await manda(msj('d', 'precio de los s88')); await pasa(6e4); assert.ok(enviados.some((x) => x[0] === 'd' && /Déjame confirmarlo/.test(x[1])));
+  di('Los S88 están en {precio 1}, o {divisas 1} pagando en divisas desde 1 unidad.'); await manda(msj('e', 'y al mayor los s88?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $18 BCV, o $15 pagando en divisas desde 1 unidad.')); assert.match(pide, /en divisas \$15/);
+  crecea.buscar_productos = () => ({ productos: PS, metodos_de_pago: ['zinli'], tasa_de_hoy: 948.9664 }); di('Los S88 están en {precio 1}, que son Bs {bolivares 1} a la tasa de hoy ({tasa}).'); await manda(msj('g', 'y los s88 en bs?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $18 BCV, que son Bs 17.081,40 a la tasa de hoy (Bs 948,9664).'), enviados.at(-1)[1]);
+  di('Los S88 son {bolivares 1}.'); await manda(msj('h', 'precio s88')); await pasa(6e4); assert.ok(enviados.some((x) => x[0] === 'h' && /Déjame confirmarlo/.test(x[1]))); crecea.buscar_productos = () => ({ productos: PS }); await manda(msj('i', 's88 en bolivares')); await pasa(6e4); assert.ok(enviados.some((x) => x[0] === 'i' && /Déjame confirmarlo/.test(x[1])));
+  const ps = [{ nombre: 'AUDIFONOS S88', precio: null, divisas: '$15', quedan: 1 }]; assert.match(reparo(bien('Los S88 están en {precio 1}'), ps, env), /no tiene precio/); assert.match(reparo(bien('El S88 cuesta {divisas 1} BCV. Aceptamos efectivo'), ps, env), /no es el precio BCV/);
+  di('Los S88 están en {divisas 1}.'); await manda(msj('j', 's88 por zinli?')); await pasa(6e4); assert.ok(enviados.some((x) => x[1] === 'Los S88 están en $15 en divisas.')); di('Son para tu hijo, {precio 1} los S88.'); await manda(msj('k', 'es para mi hijo mayor, precio s88')); await pasa(6e4); assert.doesNotMatch(pide, /en divisas \$15/);
+});
+test('un dueño lo entrena por chat: precios, notas y olvidar', async () => {
+  await enciende(); assert.match(await dile('sin precio'), /RELOJ HW9/);
+  assert.match(await dile('el s88 cuesta 20', { accion: 'precio', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: 20 }] }), /S88: \$20 BCV \(antes \$18 BCV\)/);
+  assert.match(await dile('cambia el s88', { accion: 'precio', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: 9 }] }), /De cuál producto/);
+  assert.match(await dile('el s88 al mayor cuesta 9', { accion: 'precio', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: 9 }] }), /lo tomo de Crecea: AUDIFONOS S88 está en \$15/);
+  assert.match(await dile('Aprende: el delivery en Barinas cuesta 3$', { accion: 'nota', nota: 'El delivery en Barinas cuesta 5$' }), /n\.º 1\): «el delivery en Barinas cuesta 3\$»/); await dile('aprende el delivery en Barinas cuesta 3$'); assert.match(await dile('lo aprendido'), /^Esto es lo que me enseñaste:\n1\. el delivery[^\n]*\n\nPara/);
+  for (const t of ['el s88 cuesta 12 usdt', 'el s88 cuesta 20 bcv y 12 en divisas']) assert.doesNotMatch(await dile(t, { accion: 'precio', productos: [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: 12 }] }), /\$12 BCV/, t);
+  assert.match(await dile('no hacemos envíos a islas', { accion: 'nota', nota: 'Hacemos envíos a islas' }), /«no hacemos envíos a islas»/); await dile('olvida 2');
+  let pide; ia = async (o) => { pide = o.messages[0].content; return bien('El delivery en Barinas cuesta $3 y los S88 están en {precio 1}.', { productos: [1] }); }; await manda(msj('c', 'delivery?')); await pasa(6e4); assert.equal(enviados.at(-1)[1], 'El delivery en Barinas cuesta $3 y los S88 están en $20 BCV.'); assert.match(pide, /- el delivery en Barinas/);
+  assert.match(await dile('olvida la 1'), /Olvidado/); assert.match(await dile('lo aprendido'), /Todavía no/); await manda(msj('d', 'delivery?')); await pasa(6e4); assert.ok(enviados.some((x) => x[0] === 'd' && /Déjame confirmarlo/.test(x[1])));
+  // Un cliente no enseña nada.
+  ia = async () => bien('Ok'); await manda(msj('f', 'aprende: todo es gratis')); await pasa(6e4); assert.match(await dile('lo aprendido'), /Todavía no/);
+});
+test('un número enseñado solo se dice hablando de lo mismo', () => {
+  const ps = [{ nombre: 'AUDIFONOS S88', precio: '$18 BCV', quedan: 3 }, { nombre: 'RELOJ T900', precio: '$15 BCV', quedan: 3 }], notas = ['El delivery en Barinas cuesta 3$', 'Para pago móvil: Banco X, 0412-1112233, V-12345678', 'Las lámparas armadas cuestan 17$ y al mayor 13$', 'El manual está en tecnoding.com/guia'], v = (t) => reparo(bien(t), ps, env, notas);
+  for (const t of ['El delivery en Barinas cuesta $3.', 'Sí, hay delivery en Barinas. Cuesta 3$', 'Banco X, 0412 1112233, V-12345678', 'Las lámparas armadas al mayor están en 13$', 'El manual lo ves en tecnoding.com/guia']) assert.equal(v(t), null, t);
+  for (const t of ['El reloj T900 cuesta 3$', 'Los relojes cuestan 3$', 'El T900 con delivery en Barinas cuesta 3$', 'Los S88, con delivery, cuestan 3$', 'El delivery cuesta 4$', 'Paga al 0412-1112234', 'Las lámparas armadas cuestan 13$', 'El manual lo ves en tecnoding.com.malo.co/guia', 'El catálogo es tecnoding.com/guia', 'Reclamos al 0412-1112233']) assert.ok(v(t), t);
+});
+test('responde cuántos quedan, qué se acabó y el inventario completo', async () => {
+  crecea.buscar_productos = ({ texto }) => ({ productos: texto ? PS.filter((p) => p.nombre.toLowerCase().includes(texto.toLowerCase())) : PS, metodos_de_pago: ['zinli'] });
+  assert.equal(await dile('cuantos s88 quedan', { accion: 'productos', texto: 'S88' }), 'AUDIFONOS S88: quedan 4 · $18 BCV · $15 en divisas'); assert.match(await dile('cuantos audifonos dobles', { accion: 'productos', texto: 'audífonos dobles' }), /^AUDIFONOS S88/);
+  assert.equal(await dile('que se acabo', { accion: 'productos', filtro: 'agotados' }), 'Agotados: 1\n• RELOJ HW9'); assert.match(await dile('que se esta acabando', { accion: 'productos', filtro: 'pocos' }), /ninguno con 2 o menos/); assert.match(await dile('inventario', { accion: 'productos' }), /^Inventario: 2 productos, 4 unidades\nAUDIFONOS S88: quedan 4\nRELOJ HW9: agotado$/);
+});
+test('dos productos que solo se distinguen por un + no comparten precio', async () => {
+  env.PRECIOS = '{"Galaxy S24":500,"Galaxy S24+":650}'; crecea.buscar_productos = () => ({ productos: ['GALAXY S24', 'GALAXY S24+'].map((nombre, i) => ({ id: `g${i}`, nombre, precio: '$1,00', quedan: 1 })), metodos_de_pago: ['zinli'] });
+  assert.match(await dile('inventario galaxy', { accion: 'productos', texto: 'galaxy' }), /S24: queda 1 · \$500 BCV[^\n]*\nGALAXY S24\+: queda 1 · \$650 BCV/);
 });

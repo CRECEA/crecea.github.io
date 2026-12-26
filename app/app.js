@@ -50,6 +50,17 @@ const VISTAS = ['inicio', 'vender', 'inventario', 'ventas', 'ajustes'];
 const vista = () => (VISTAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio');
 const verCostos = () => !S.negocio.clave || S.abierto;
 const tasa = () => S.negocio.tasa?.valor || null;
+// La tasa del BCV se consulta sola. Se queda en este dispositivo: no toca el negocio guardado ni viaja a la cuenta.
+let oficial = null, vista_ = 0; try { oficial = JSON.parse(localStorage.crecea_bcv || 'null'); } catch {}
+const conTasa = (n) => ({ ...n, tasa: L.tasaVigente(n, oficial, inicioDia()) });
+async function tasaSola() {
+  if (!S.negocio || S.negocio.demo || S.negocio.tasaAuto === false || !navigator.onLine || document.hidden || dlg.open || Date.now() - vista_ < 18e5) return;
+  vista_ = Date.now();
+  try {
+    const x = await L.tasaOficial(ymd(Date.now())); if (!x) return; if (dlg.open) return void (vista_ = 0);
+    const igual = oficial?.valor === x.valor && oficial.fecha >= inicioDia(); oficial = { valor: x.valor, fecha: Date.now(), origen: 'oficial' }; try { localStorage.crecea_bcv = JSON.stringify(oficial); } catch {} if (!igual) await repintar();
+  } catch { vista_ = Date.now() - 15e5; }
+}
 const cliente = (id) => S.clientes.find((c) => c.id === id);
 const enBs = (c, t = tasa()) => (t ? L.bs(L.usdABs(c, t)) : '');
 // Al anotar ventas de otro día valen la fecha y la tasa de ese día.
@@ -81,7 +92,7 @@ async function cargar() {
   S.negocio = S.negocios.find((n) => n.id === S.actual) || S.negocios[0] || null;
   if (S.negocio?.id !== S.actual) { S.actual = S.negocio?.id; S.carro.clear(); S.dia = null; S.abierto = false; }
   if (!S.negocio) return;
-  const id = S.negocio.id;
+  S.negocio = conTasa(S.negocio); const id = S.negocio.id;
   let fs; [S.productos, S.clientes, S.ventas, fs] = await Promise.all(['productos', 'clientes', 'ventas', 'fotos'].map((a) => db.leer(a, id)));
   ponFotos(fs);
   S.productos = S.productos.filter((p) => !p.baja).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -478,7 +489,7 @@ function cobrar(antes) {
       if (d.desc.trim() && L.leerDinero(d.desc) === null) error('Revisa el descuento.');
       const v = await guardar(async (t) => {
         const c = { ...ctx(), ...(D && { fecha: D.fecha }) }, n = await t.dame('negocios', S.negocio.id);
-        if (!D && (n.tasa?.valor || null) !== C.tasa) error('La tasa cambió mientras cobrabas. Cierra y vuelve a tocar Cobrar.');
+        if (!D && (conTasa(n).tasa?.valor || null) !== C.tasa) error('La tasa cambió mientras cobrabas. Cierra y vuelve a tocar Cobrar.');
         const ps = await Promise.all([...S.carro.keys()].map((id) => t.dame('productos', id)));
         const cl = await ponCliente(t, d.cliente, d.cedula, c);
         const r = L.crearVenta({ negocio_id: n.id, numero: n.sigVenta, tasa: C.tasa, lineas: [...S.carro].map(([producto_id, cant]) => ({ producto_id, cant, modo: modo() })), descuento: C.desc, pagos: C.pagos.filter((p) => p.monto > 0), vuelto_por: d.vuelto, credito: !!d.credito, cliente_id: cl?.id || null }, ps.filter(Boolean), c);
@@ -898,19 +909,19 @@ async function nota(id) {
 
 /* tasa */
 function dialogoTasa(despues) {
-  let origen = 'manual';
+  let origen = S.negocio.tasa?.origen === 'oficial' ? 'oficial' : 'manual';
   dialogo({
-    titulo: 'Tasa del día', cuerpo: h`${campo('tasa', 'Bolívares por dólar', tasa() ? L.verTasa(tasa()) : '', { modo: 'decimal', nota: S.negocio.tasa ? `Guardada el ${fecha(S.negocio.tasa.fecha)}. Cada venta conserva la tasa con la que se hizo.` : 'Cada venta conserva la tasa con la que se hizo.' })}<button type="button" class="b" id="t-of">Traer la tasa oficial</button><p class="gris" id="t-res" role="status">Necesita internet. La consulta DolarApi, un servicio externo.</p>`,
+    titulo: 'Tasa del día', cuerpo: h`${campo('tasa', 'Bolívares por dólar', tasa() ? L.verTasa(tasa()) : '', { modo: 'decimal', nota: S.negocio.tasa ? `Guardada el ${fecha(S.negocio.tasa.fecha)}. Cada venta conserva la tasa con la que se hizo.` : 'Cada venta conserva la tasa con la que se hizo.' })}<button type="button" class="b" id="t-of">Traer la tasa del BCV</button><p class="gris" id="t-res" role="status">Necesita internet. La consulta DolarApi, un servicio externo.</p><label class="chk"><input type="checkbox" name="auto" ${S.negocio.tasaAuto !== false && 'checked'}><span>Actualizar sola cada día<small class="gris">Usa la tasa del BCV. Si hoy escribes otra a mano, vale solo por hoy.</small></span></label>`,
     pie: h`<button class="b p" style="flex:1">Usar esta tasa</button>`,
     alPintar: (f) => {
       f.elements.tasa.oninput = () => (origen = 'manual');
       $('#t-of').onclick = async () => {
         const r = $('#t-res'); r.textContent = 'Consultando…';
-        try { const j = await (await fetch('https://ve.dolarapi.com/v1/dolares/oficial', { signal: AbortSignal.timeout(9000) })).json(); if (!(j.promedio > 0)) throw 0; f.elements.tasa.value = L.verTasa(Math.round(j.promedio * 1e4)); origen = 'oficial'; r.textContent = `Tasa oficial del ${fecha(Date.parse(j.fechaActualizacion))}. Revísala antes de usarla.`; }
+        try { const x = await L.tasaOficial(ymd(Date.now())); if (!x) throw 0; f.elements.tasa.value = L.verTasa(x.valor); origen = 'oficial'; r.textContent = `Tasa del BCV del ${fecha(new Date(`${x.fecha}T12:00`))}. Revísala antes de usarla.`; }
         catch { r.textContent = 'No se pudo consultar. Escríbela a mano.'; }
       };
     },
-    alEnviar: async (d) => { const valor = L.leerTasa(d.tasa); if (!valor || valor < 10000) error('Escribe una tasa válida.'); await guardarNegocio({ tasa: { valor, fecha: Date.now(), origen } }); cerrar(); if (typeof despues === 'function') despues(); else avisar('Tasa actualizada'); },
+    alEnviar: async (d) => { const valor = L.leerTasa(d.tasa); if (!valor || valor < 10000) error('Escribe una tasa válida.'); await guardarNegocio({ tasa: { valor, fecha: Date.now(), origen }, tasaAuto: !!d.auto }); cerrar(); if (typeof despues === 'function') despues(); else avisar('Tasa actualizada'); },
   });
 }
 
@@ -1097,7 +1108,8 @@ canal?.addEventListener('message', ({ data: m }) => {
   sincro?.subir(); repintar();
 });
 for (const x of ['online', 'offline']) addEventListener(x, () => { verNube(); if (x === 'online') { if (sincro && S.nube !== 'sesion') sincro.subir(); else if (soltar) reconectar(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sincro?.subir(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { sincro?.subir(); tasaSola(); } });
+setInterval(tasaSola, 6e5); addEventListener('online', tasaSola);
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalar = e; if (S.negocio && vista() === 'ajustes') pintar(); });
 
 if ('serviceWorker' in navigator) {
@@ -1115,4 +1127,4 @@ if (document.documentElement.classList.contains('abre')) {
   let fuera = false; const quitar = () => { if (fuera) return; fuera = true; portada.remove(); document.documentElement.classList.remove('abre'); if (S.negocio) pintar(true); else if ($('.bien')) bienvenida(); };
   portada.onclick = quitar; portada.addEventListener('animationend', (e) => e.target === portada && quitar()); setTimeout(quitar, 3200);
 } else portada?.remove();
-try { await db.abrir(); S.cuenta = await db.meta('cuenta'); S.buscando = !!S.cuenta; await refrescar(); canal?.postMessage('hola'); conectar(); } catch (x) { console.error(x); raiz.innerHTML = h`<main><h1>No se pudieron abrir tus datos</h1><p class="sub">Cierra las otras pestañas de Crecea y vuelve a intentarlo. En modo incógnito la app puede no funcionar.</p></main>`; }
+try { await db.abrir(); S.cuenta = await db.meta('cuenta'); S.buscando = !!S.cuenta; await refrescar(); canal?.postMessage('hola'); conectar(); tasaSola(); } catch (x) { console.error(x); raiz.innerHTML = h`<main><h1>No se pudieron abrir tus datos</h1><p class="sub">Cierra las otras pestañas de Crecea y vuelve a intentarlo. En modo incógnito la app puede no funcionar.</p></main>`; }

@@ -1,6 +1,6 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
 import { atiende, atiendeDueno } from './charla.js';
-import { plano } from '../app/logica.js';
+import { plano, usd, bs, usdABs, verTasa } from '../app/logica.js';
 
 const S = 1e3, MIN = 60 * S, H = 60 * MIN;
 export const TIEMPOS = {
@@ -15,6 +15,9 @@ const cifras = (x) => String(x || '').replace(/\D/g, '');
 const obj = (espacio, nombre) => { const o = espacio.get(espacio.idFromName(nombre)); return async (ruta, d) => (await o.fetch(`https://x/${ruta}`, { method: 'POST', body: JSON.stringify(d || {}) })).json(); };
 const esDueno = (env, tel) => !!tel && (env.DUENOS || '').split(',').some((x) => cifras(x) === tel);
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
+const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
+// Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
+const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = nombreFijo(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
 const tienda = (env) => obj(env.TIENDA, 'tienda');
 
 async function firmado(crudo, firma, secreto) {
@@ -35,12 +38,22 @@ export default {
 export class Tienda {
   constructor(ctx, env) { this.s = ctx.storage; this.env = env; }
   async fetch(p) {
-    const d = await p.json(), e = { encendido: false, humano: 0, duenos: {}, ...(await this.s.get('e')) };
+    const d = await p.json(); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d));
+    const e = { encendido: false, humano: 0, duenos: {}, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
     if ('encendido' in d) e.encendido = d.encendido;
     if (d.dueno) e.duenos[d.dueno.conv] = d.dueno;
     if (Object.keys(d).length) await this.s.put('e', e);
     return Response.json(e);
+  }
+  // Lo que le enseñan los dueños. Repetir la misma nota no la duplica.
+  async saber(d) {
+    const k = { notas: [], precios: {}, ultimo: 0, ...(await this.s.get('saber')) }; let mas = {};
+    if (d.precio) k.precios[d.precio.id] = d.precio.c;
+    if (d.olvida) k.notas = k.notas.filter((x) => x.n !== d.olvida);
+    if (d.nota) { const ya = k.notas.find((x) => x.t === d.nota); if (ya) mas = { numero: ya.n }; else if (k.notas.length >= NOTAS) mas = { lleno: true }; else { k.notas.push({ n: ++k.ultimo, t: d.nota }); mas = { numero: k.ultimo }; } }
+    if (Object.keys(d).length) await this.s.put('saber', k);
+    return { ...k, ...mas };
   }
 }
 
@@ -95,7 +108,7 @@ export class Chat {
     // Un envío que ya se intentó se repite igual, con su misma clave: pudo haber llegado. Si no se intentó y el cliente siguió escribiendo, se piensa otra vez.
     let sal = await this.s.get('salida'); if (sal && !sal.intentada && !mismos(sal.para, pend)) sal = null;
     if (!sal) {
-      const ps = await this.productos(), r = await atiende(this.env.AI, this.env, ps, (await this.s.get('charla')).slice(-16));
+      const saber = await this.saber(), r = await atiende(this.env.AI, ...(await this.catalogo(saber)), (await this.s.get('charla')).slice(-16), saber.notas.map((x) => x.t));
       // Mientras pensaba pudo escribir el cliente o alguien de la tienda: entonces esto ya no vale.
       if (!mismos((await this.s.get('pend')) || [], pend)) return;
       sal = { ...r, clave: crypto.randomUUID(), para: pend }; await this.s.put('salida', sal);
@@ -125,11 +138,13 @@ export class Chat {
       else if (guardada && !prop) r = { texto: 'Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si lo guardo: SÍ o NO.', conserva: true };
       else if (orden === 'estado') { const t = await tienda(this.env)('estado'); r = { texto: `Clientes: ${t.encendido ? 'encendido' : 'apagado'}.${t.humano + TIEMPOS.dentro > Date.now() ? ' Ahora mismo callado porque alguien de ustedes escribió hace poco.' : ''}`, propuesta: prop }; }
       else if (prueba) {
-        const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto.slice(prueba[0].length) || 'Hola', ts: Date.now() }], a = await atiende(this.env.AI, this.env, await this.productos(), ens);
+        const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto.slice(prueba[0].length) || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
         await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); r = { texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`, propuesta: prop };
       } else {
         // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
-        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop);
+        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, await this.saber());
+        // Lo recién enseñado se prueba sin las respuestas de antes.
+        if (r.ensenado) await this.s.delete('ensayo');
       }
       sal = { ...r, clave: crypto.randomUUID() }; await this.s.put({ salida: sal, ...(r.cierra && { corte: Date.now() }) });
       // La propuesta nueva no se puede confirmar hasta que su resumen se haya entregado.
@@ -147,7 +162,16 @@ export class Chat {
     for (const d of Object.values(duenos)) if (esDueno(this.env, d.tel) && Date.now() - d.ts < 23 * H) await this.zernio(`${d.conv}/messages`, { accountId: d.cuenta, message: `${motivo}: ${conv.nombre || 'un cliente'}${conv.tel ? ` (+${conv.tel})` : ''}\n«${u.slice(0, 200)}»` });
     await this.s.put('aviso', Date.now());
   }
-  async productos() { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); return n.productos; }
+  async saber() {
+    const pide = obj(this.env.TIENDA, 'tienda'), base = inicial(this.env), k = await pide('saber');
+    // Precio en bolívares a tasa BCV; null si nadie lo ha puesto. El de divisas es el de Crecea.
+    k.centavos = (p) => k.precios[p.id] ?? base[nombreFijo(p.nombre)] ?? 0; k.bcv = (p) => (k.centavos(p) > 0 ? `${redondo(usd(k.centavos(p)))} BCV` : null);
+    k.cambia = async (d) => { const r = await pide('saber', d); k.notas = r.notas; k.precios = r.precios; return r; };
+    return k;
+  }
+  // Datos de la tienda y productos con sus tres precios. En bolívares, solo con la tasa de hoy.
+  async catalogo(saber) { const n = await this.crecea('buscar_productos', {}); if (n.error) throw new Error(`Crecea: ${n.error}`); const t = Math.round((n.tasa_de_hoy || 0) * 1e4), { NOMBRE, CATALOGO, WEB, DATOS } = this.env;
+    return [{ NOMBRE, CATALOGO, WEB, DATOS, TASA: t ? `Bs ${verTasa(t)}` : null }, n.productos.map((p) => ({ nombre: p.nombre, quedan: p.quedan, precio: saber.bcv(p), divisas: redondo(p.precio), bolivares: t && saber.bcv(p) ? bs(usdABs(saber.centavos(p), t)) : null }))]; }
   async crecea(name, a) {
     const r = await this.env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${this.env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
     if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
