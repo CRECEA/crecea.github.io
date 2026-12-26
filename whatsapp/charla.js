@@ -66,7 +66,7 @@ const MARCA = /\{\s*(precio|divisas|bolivares)\s*(\d+)\s*\}/gi, LA_TASA = /\{\s*
 const COMUNES = new Set('de del la las el los un una para por con en y o a al tipo que es son muy mas su tu te'.split(' '));
 const raiz = (w) => (/\d/.test(w) || w.length < 4 ? w : w.replace(/e?s$|e$/, ''));
 const claves = (x) => new Set(plano(x).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !COMUNES.has(w)).map(raiz));
-const parecido = (p, ks) => { const suyas = [...claves(p.nombre)], ve = suyas.filter((w) => ks.has(w)); return { p, puntos: ve.reduce((a, w) => a + (/\d/.test(w) ? 3 : 1), 0), entero: suyas.length > 0 && ve.length === suyas.length, largo: suyas.length }; };
+const parecido = (p, ks) => { const suyas = [...claves(p.nombre)], ve = suyas.filter((w) => ks.has(w)), mas = p.alias ? [...claves(p.alias)].filter((w) => ks.has(w)).length : 0; return { p, puntos: mas + ve.reduce((a, w) => a + (/\d/.test(w) ? 3 : 1), 0), entero: suyas.length > 0 && ve.length === suyas.length, largo: suyas.length }; };
 // Productos nombrados por completo en una frase. «Lámpara cubo 3D» no cuenta también como «lámpara cubo».
 const enteros = (ps, frase) => { const ks = claves(frase), xs = ps.map((p) => parecido(p, ks)).filter((x) => x.entero); return xs.filter((x) => !xs.some((y) => y.largo > x.largo && [...claves(x.p.nombre)].every((w) => claves(y.p.nombre).has(w)))).map((x) => x.p); };
 // El producto nombrado más cerca de cada precio tiene que ser el de ese precio.
@@ -81,17 +81,28 @@ function cruzado(texto, ps) {
   }
   return false;
 }
+// La forma manda sobre la flor: «cubo de tulipanes» es la de cubo, y «de cubo» y «cuadrada» son la misma lámpara.
+const FORMAS = [['cubo', /\bcub(?:os?|it\w+|ic[oa]s?)\b|\bcuadrad\w*/g], ['hexagonal', /\bhexagon\w*/g], ['nube', /\bnube\w*/g]];
+const formas = (t) => FORMAS.flatMap(([f, r]) => [...plano(t).matchAll(r)].map((m) => [m.index, f])).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+// La forma que quiere ahora: sin las que descarta («no la de nube, la de cubo») y sin arrastrar la de antes si cambió de idea («mejor la otra»).
+const DESCARTA = /\b(?:no|en vez de|en lugar de|nada de)\s+(?:(?:quiero|es|era|pedi|sea|me|gusta|gustan|la|las|el|los|de|una?|lampara)\s+)*(?:cub(?:os?|it\w+|ic[oa]s?)|cuadrad\w*|hexagon\w*|nube\w*)\b/g;
+function pedida(ts) { for (const t of ts.map((x) => plano(x).replace(DESCARTA, ' ')).reverse()) { if (formas(t).length) return t; if (/\b(?:otr[ao]s?|mejor|es[ea]s?|est[ea]s?)\b/.test(t)) return ''; } return ''; }
+function otraForma(r, ps, dicho) {
+  const pide = new Set(formas(dicho)), es = (p) => pide.has(formas(p.nombre)[0]), dos = ps.filter((p) => p.armada !== undefined), buena = dos.find(es); if (pide.size !== 1 || !(buena?.quedan > 0)) return null;
+  // El precio y la foto, cada uno por su lado: que nombre la buena no basta si enseña otra.
+  const van = [marcas(r.respuesta), r.fotos || []].map((ns) => ns.map((n) => ps[n - 1]).filter((p) => p?.armada !== undefined)), dice = formas(r.respuesta);
+  return van.some((x) => x.length && !x.some(es)) || (dice.length && !dice.some((f) => pide.has(f))) ? `el cliente pidió ${buena.nombre} (número ${ps.indexOf(buena) + 1}) y hablaste de otra forma de lámpara` : null;
+}
 // Cada precio de estas lámparas tiene que ser el de la variante (armada o no) y el de la lámpara de las que se habla justo ahí.
 function armadaMal(texto, ps) {
-  const dos = ps.filter((p) => p.armada !== undefined); if (!dos.length) return false;
-  const suyas = (p) => [...claves(p.nombre)].filter((w) => w !== 'lampara' && w !== 'armada'), dice = /\b(des)?armad[oa]s?\b/gi; let cual = null;
+  const dice = /\b(des)?armad[oa]s?\b/gi; let cual = null;
   for (const frase of texto.split(/(?<=[.!?\n])/)) { let va = null;
     for (const trozo of frase.split(/[,;]|\s(?:y|o|pero)\s/i)) {
       const pals = [...trozo.matchAll(dice)].map((m) => !m[1]); if (pals.length) va = pals.at(-1);
-      for (const w of claves(trozo.replace(MARCA, ' '))) if (dos.some((p) => suyas(p).includes(w))) cual = w;
+      cual = formas(trozo).at(-1) || cual;
       for (const m of trozo.matchAll(MARCA)) { const p = ps[m[2] - 1]; if (p?.armada === undefined) continue;
         if (va === null ? p.armada && !/\barmad[oa]s?\b/i.test(texto) : va !== p.armada && !pals.includes(p.armada)) return true;
-        if (cual && !suyas(p).includes(cual)) return true; }
+        if (cual && formas(p.nombre)[0] !== cual) return true; }
     }
   }
   return false;
@@ -166,7 +177,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   const pide = charla.some((x) => x.de === 'cliente' && PIDE_DIVISAS.test(x.t)), bs = charla.some((x) => x.de === 'cliente' && PIDE_BS.test(x.t)), ps = todos.map((p) => ({ ...p, ...(!pide && { divisas: null }), ...(!bs && { bolivares: null }), fotos: ver ? p.fotos || [] : null }));
   const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si, consulta: nada('string'), ...(ver && { fotos: { type: 'array', items: { type: 'integer' } } }) }); let nota = '', sinFoto = false;
   for (let i = 0; i < 2; i++) {
-    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' '));
+    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')) || otraForma(r, ps, pedida(charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t)));
     let van = ver && Array.isArray(r?.fotos) ? elige([...new Set(r.fotos)].map((n) => ps[n - 1]).filter((p) => p?.quedan > 0), QUIERE_VIDEO((pideVer(suyos.at(-1).t) ? suyos.at(-1) : suyos[0]).t)) : [];
     // Las fotos son del producto del que se habla: el que nombra la respuesta o el modelo que escribió el cliente.
     const otras = van.length && ajenas(r, ps, suyos.map((x) => x.t).join(' '));
@@ -197,6 +208,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     if (consulta && !/consult|averig|avis|confirm|pregunt/i.test(texto)) texto = `${texto} Lo consulto y te aviso, dame un momento.`.trim();
     if (consulta && !texto.includes('?') && !charla.some((x) => x.t.includes(MIENTRAS))) texto += ` ${MIENTRAS}`;
     if (d.ANOCHE && texto && !/\bbuen[oa]s\b/i.test(texto)) texto = `¡${(new Date(ahora).getUTCHours() + 20) % 24 < 12 ? 'Buenos días' : 'Buenas tardes'}! ${texto}`;
+    if (van.length === 1) texto = texto.replace(/\bte las (paso|env[ií]o|mando|muestro|dejo)\b/gi, 'te la $1');
     // Con fotos también se termina en pregunta.
     if (van.length && !texto.includes('?')) texto = `${texto || (van.length > 1 ? 'Aquí te las paso.' : 'Aquí te la paso.')} ${van.length > 1 && !van[0].todas ? '¿Cuál te gusta más?' : '¿Qué te parece?'}`;
     return { texto, persona: r.persona === true, ...(consulta && { consulta }), ...(van.length && { fotos: van }) };
