@@ -2,7 +2,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import bot, { Chat, Tienda, TIEMPOS } from '../whatsapp/index.js';
+import bot, { Chat, Tienda, TIEMPOS, noche } from '../whatsapp/index.js';
 import { reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
@@ -341,4 +341,34 @@ test('lo que encontró Codex al aprender de los chats', async () => {
   // Si el mensaje con las siguientes no sale, no cuentan como vistas. Otra lectura conserva las pendientes y un cursor repetido no la deja en bucle.
   const antes = globalThis.fetch; let vueltas = 0; globalThis.fetch = async (u, o) => { if (o?.method === 'POST' || !u.includes('/inbox/')) return antes(u, o); vueltas++; return Response.json({ data: [], pagination: { hasMore: true, nextCursor: 'igual' } }); };
   await dile('aprender de los chats'); for (let i = 0; i < 9 && t().a; i++) { reloj = Math.max(reloj, t().a); t().a = null; await env.TIENDA.os.get('estudio').alarm(); } assert.equal(vueltas, 2); assert.equal(await t().get('estudio'), undefined); assert.deepEqual((await t().get('propuestas')).map((x) => x.n), [2, 13, 14, 15]);
+});
+test('de noche avisa una vez, se lo cuenta a la tienda y contesta al abrir si nadie lo hizo', async () => {
+  const N = { NOCHE: '23-8' }, ve = (x) => Date.parse(`${x}-04:00`);
+  assert.equal(noche(N, ve('2027-01-15T22:59:59')), null); assert.equal(noche(N, ve('2027-01-15T23:00:00')).abre, ve('2027-01-16T08:00:00')); assert.deepEqual(noche(N, ve('2027-01-15T23:30:00')), noche(N, ve('2027-01-16T07:59:59'))); assert.equal(noche(N, ve('2027-01-16T08:00:00')), null); assert.equal(noche({}, ve('2027-01-15T23:30:00')), null);
+  env.NOCHE = '23-8'; reloj = ve('2027-01-15T22:30:00'); await enciende(); reloj = ve('2027-01-15T23:10:00'); let pide = ''; ia = async (o) => { pide = o.messages[0].content; return bien('Sí tenemos. ¿Cuál buscas?'); };
+  for (const c of ['c', 'd']) await manda(msj(c, 'tienen relojes?')); await pasa(6e4); await manda(msj('c', 'el t900')); await pasa(6e4);
+  assert.deepEqual(enviados.map((x) => x[0]).sort(), ['c', 'd', 'yo', 'yo']); assert.match(enviados.find((x) => x[0] === 'c')[1], /fuera de horario/); assert.match(enviados.find((x) => x[0] === 'yo')[1], /Ana[^]*tienen relojes\?[^]*8:00/); assert.equal(pide, '');
+  // Alguien de la tienda contesta a «d» de madrugada: ese ya no lo toca el bot.
+  enviados = []; reloj = ve('2027-01-16T07:00:00'); await manda(nuestro('d', 'hola, sí')); await pasa(59 * 6e4); assert.equal(enviados.length, 0); await pasa(10 * 6e4); assert.deepEqual(enviados.map((x) => x.slice(0, 2)), [['c', '¡Buenos días! Sí tenemos. ¿Cuál buscas?']]); assert.match(pide, /escribió anoche/); assert.match(pide, /cuentapasos/);
+  await manda(msj('c', 'gracias')); await pasa(6e4); assert.doesNotMatch(pide, /escribió anoche/);
+});
+test('explica cada producto solo cuando se habla de él, y la lámpara armada tiene su propio precio', async () => {
+  crecea.buscar_productos = () => ({ productos: [...PS, { id: 'l', nombre: 'LÁMPARA CUADRADAS', precio: '$8,00', quedan: 2 }, { id: 'h', nombre: 'HEXAGONAL ROSAS', precio: '$10,00', quedan: 1 }], tasa_de_hoy: 100 }); env.PRECIOS = '{"Audífonos s88":18,"lámpara cuadradas":12,"hexagonal rosas":15}'; await enciende(); let pide;
+  const di = async (conv, t, r) => { ia = async (o) => { pide = o.messages[0].content; return bien(r); }; await manda(msj(conv, t)); await pasa(6e4); return enviados.filter((x) => x[0] === conv).at(-1)?.[1]; };
+  assert.equal(await di('c', 'precio de la lampara cuadrada', 'La lámpara cuadrada viene desarmada en {precio 3}, y si la prefieres armada, en {precio 4}. ¿Cuál quieres?'), 'La lámpara cuadrada viene desarmada en $12 BCV, y si la prefieres armada, en $17 BCV. ¿Cuál quieres?');
+  assert.match(pide, /Vienen desarmadas/); assert.doesNotMatch(pide, /cuentapasos|térmica/); assert.match(pide, /6\. HEXAGONAL ROSAS ARMADA \| \$20 BCV \| disponible/);
+  await di('d', 'que es un humificador?', 'Humidifica el ambiente. ¿Quieres ver alguno?'); assert.match(pide, /gotitas de esencia/); assert.doesNotMatch(pide, /desarmada en/); await di('e', 'hola', 'Hola'); assert.doesNotMatch(pide, /explica de estos productos/); await di('f', 'en divisas la hexagonal', 'La hexagonal desarmada está en {divisas 5} y la armada en {divisas 6}, en divisas.'); assert.match(pide, /en divisas \$15/);
+  const ps = [{ nombre: 'LÁMPARA CUADRADAS', precio: 'x', quedan: 1, armada: false }, { nombre: 'LÁMPARA CUADRADAS ARMADA', precio: 'y', quedan: 1, armada: true }, { nombre: 'HEXAGONAL ROSAS', precio: 'z', quedan: 1, armada: false }, { nombre: 'HEXAGONAL ROSAS ARMADA', precio: 'w', quedan: 1, armada: true }], mal = (t) => reparo(bien(t), ps, { CATALOGO: CAT, WEB: 'https://t.com' });
+  for (const t of ['La lámpara cuadrada armada está en {precio 1} y desarmada en {precio 2}.', 'La lámpara cuadrada está en {precio 2}.', 'La lámpara cuadrada está en {precio 1} armada.', 'La lámpara cuadrada viene desarmada en {precio 1} y armada en {precio 4}.']) assert.match(mal(t) || '', /armada|precio/); for (const t of ['La lámpara cuadrada está en {precio 1}.', 'La lámpara cuadrada desarmada está en {precio 1} y armada en {precio 2}. ¿La quieres armada o desarmada?', 'La lámpara cuadrada está en {precio 1} desarmada o en {precio 2} armada.', 'La lámpara cuadrada viene desarmada en {precio 1}, y si la prefieres ya armada, en {precio 2}.', 'La lámpara cuadrada desarmada está en {precio 1} y armada en {precio 2}. También la entregamos desarmada.', 'Las cuadradas vienen desarmadas en {precio 1} y las hexagonales armadas en {precio 4}.']) assert.equal(mal(t), null);
+});
+test('lo que encontró Codex en el horario de noche', async () => {
+  const ve = (x) => Date.parse(`${x}-04:00`); env.NOCHE = '23-8'; reloj = ve('2027-01-15T22:00:00'); await enciende();
+  // Se hizo de noche mientras pensaba: sale el aviso, no la respuesta.
+  reloj = ve('2027-01-15T22:59:45'); ia = async () => { reloj = ve('2027-01-15T23:00:05'); return bien('Sí hay.'); }; await manda(msj('c', 'hay relojes?')); await pasa(6e4); assert.deepEqual(enviados.filter((x) => x[0] === 'c').map((x) => /fuera de horario/.test(x[1])), [true]);
+  // Si el aviso falla, se reintenta con la misma clave.
+  enviados = []; falla = 1; await manda(msj('d', 'hola')); await pasa(3e5); const d = enviados.filter((x) => x[0] === 'd'); assert.equal(d.length, 1); assert.match(d[0][2], /^noche-/); assert.equal(enviados.filter((x) => x[0] === 'yo').length, 1);
+  // Alguien de la tienda contesta mientras se escucha el audio: no sale el aviso.
+  const antes = Chat.prototype.oye; Chat.prototype.oye = async function (c, p) { await manda(nuestro('e', 'ya te atiendo')); return p; }; enviados = []; await manda(msj('e', 'hola')); await pasa(6e4); Chat.prototype.oye = antes; assert.equal(enviados.filter((x) => x[0] === 'e').length, 0);
+  // Escribió mucho durante la noche: por la mañana se lee desde lo primero.
+  let visto = ''; ia = async (o) => { const v = o.messages.map((x) => x.content).join(); if (v.includes('linea17.')) visto = v; return bien('Sí.'); }; for (let i = 0; i < 18; i++) await manda(msj('f', `linea${i}.`)); reloj = ve('2027-01-16T08:06:00'); await pasa(2e6); assert.match(visto, /linea0\./); assert.match(enviados.filter((x) => x[0] === 'f').at(-1)[1], /^¡Buenos días! Sí/);
 });

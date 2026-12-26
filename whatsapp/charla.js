@@ -19,7 +19,8 @@ const MAX_FOTOS = 4, esVideo = (u) => /\.mp4$/i.test(u), VISTAS = '[Fotos enviad
 const bonito = (p) => { let t = p.nombre.toLowerCase().replace(/\s+/g, ' ').trim(); for (const m of modelos(p)) t = t.replace(new RegExp(`\\b${m}\\b`, 'i'), m); return t[0].toUpperCase() + t.slice(1); };
 // Una por producto, para no gastar mensajes de WhatsApp (las demás, si el cliente pide más); si son varios, cada una con su nombre y su precio. El video, solo a quien lo pide.
 function elige(ps, video) {
-  ps = ps.filter((p) => p.fotos?.length).slice(0, MAX_FOTOS);
+  // La lámpara armada y la desarmada comparten foto: va una vez.
+  ps = ps.filter((p, i) => p.fotos?.length && ps.findIndex((q) => q.fotos?.[0] === p.fotos[0]) === i).slice(0, MAX_FOTOS);
   return ps.flatMap((p) => (video && p.fotos.some(esVideo) ? p.fotos.filter(esVideo).slice(0, 1) : p.fotos.filter((u) => !esVideo(u)).slice(0, 1)).map((url) => ({ url, tipo: esVideo(url) ? 'video' : 'image', pie: ps.length > 1 ? `${bonito(p)}${p.precio ? ` · ${p.precio}` : ''}` : '' })));
 }
 export const anotadas = (fotos, t) => (fotos?.length ? `${t}\n${VISTAS}${fotos[0].todas ? `: todas las de ${fotos[0].todas}` : ''}]` : t);
@@ -29,7 +30,7 @@ const ORDEN_CLIENTE = (d, ps, notas, ahora) => `Atiendes el WhatsApp de ${d.NOMB
 Cómo escribes:
 - Como una persona muy amable que atiende la tienda por chat: natural, cálida, atenta y directa. Una a tres frases cortas. Tutea.
 - Trata a todos con cariño y respeto: agradece el interés, di "con gusto" o "claro que sí" cuando venga al caso y ten paciencia aunque pregunten lo mismo o estén molestos. Si hay un problema, primero discúlpate y muestra que quieres ayudar. Amable no es empalagoso: nada de "mi amor" ni halagos.
-- Saluda solo si es el primer mensaje de la conversación, según la hora. No repitas saludos, ni el nombre de la tienda, ni frases que ya usaste.
+${d.ANOCHE ? '- El cliente escribió anoche, fuera de horario, y le dijimos que le responderíamos. Contesta ya lo que preguntó.\n' : ''}- Saluda solo si es el primer mensaje de la conversación, según la hora. No repitas saludos, ni el nombre de la tienda, ni frases que ya usaste.
 - Sin listas largas, sin títulos, sin negritas, sin palabras vulgares ni jerga. Como mucho un emoji, y no en todos los mensajes.
 - Contesta justo lo que preguntan y termina siempre con una sola pregunta corta y natural que siga la conversación o ayude a decidir (para quién es, cuál le gusta más, si quiere ver fotos, en qué ciudad está). No repitas una que ya hiciste ni preguntes algo que ya te dijo. Sin pregunta solo si se despide, da las gracias o tiene un reclamo. No suenes a folleto ni a formulario.
 - Escribe los nombres de los productos de forma natural ("los audífonos S88", "el reloj T900 Ultra"): las palabras en minúscula, los modelos como en la lista, y sin su número.
@@ -53,7 +54,7 @@ ${ps.some((p) => p.fotos) ? `- Parece que el cliente quiere ver fotos. Si es as�
 En "productos" pon el número de cada producto de la lista que nombres en tu respuesta.
 
 Datos de la tienda: ${d.DATOS} Web: ${d.WEB}
-${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}
+${d.TEMAS?.length ? `\nLo que la tienda explica de estos productos. Úsalo con tus palabras y en corto, solo lo que venga al caso; lo que no esté aquí se consulta:\n${d.TEMAS.map((x) => `- ${x}`).join('\n')}\n` : ''}${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}
 Lista de productos:
 ${ps.map((p, i) => `${i + 1}. ${p.nombre} | ${p.precio || 'sin precio'}${p.divisas ? ` | en divisas ${p.divisas}` : ''} | ${p.quedan > 0 ? 'disponible' : 'AGOTADO'}${p.quedan > 0 && p.fotos?.length ? ` | con ${p.fotos.some(esVideo) ? 'fotos y video' : 'fotos'}` : ''}`).join('\n')}`;
 
@@ -77,6 +78,21 @@ function cruzado(texto, ps) {
     // «Los S88 están en {precio 1} o {divisas 1} en divisas»: sigue hablando del mismo.
     if (!xs) { if (trozos[i - 2] === trozos[i]) continue; return true; }
     const mio = xs.find((x) => x.p === p); if (mio.puntos < Math.max(...xs.map((x) => x.puntos)) || (!mio.entero && xs.some((x) => x.entero))) return true;
+  }
+  return false;
+}
+// Cada precio de estas lámparas tiene que ser el de la variante (armada o no) y el de la lámpara de las que se habla justo ahí.
+function armadaMal(texto, ps) {
+  const dos = ps.filter((p) => p.armada !== undefined); if (!dos.length) return false;
+  const suyas = (p) => [...claves(p.nombre)].filter((w) => w !== 'lampara' && w !== 'armada'), dice = /\b(des)?armad[oa]s?\b/gi; let cual = null;
+  for (const frase of texto.split(/(?<=[.!?\n])/)) { let va = null;
+    for (const trozo of frase.split(/[,;]|\s(?:y|o|pero)\s/i)) {
+      const pals = [...trozo.matchAll(dice)].map((m) => !m[1]); if (pals.length) va = pals.at(-1);
+      for (const w of claves(trozo.replace(MARCA, ' '))) if (dos.some((p) => suyas(p).includes(w))) cual = w;
+      for (const m of trozo.matchAll(MARCA)) { const p = ps[m[2] - 1]; if (p?.armada === undefined) continue;
+        if (va === null ? p.armada && !/\barmad[oa]s?\b/i.test(texto) : va !== p.armada && !pals.includes(p.armada)) return true;
+        if (cual && !suyas(p).includes(cual)) return true; }
+    }
   }
   return false;
 }
@@ -121,6 +137,7 @@ export function reparo(r, ps, d, notas = [], pregunta = '') {
   if (dichos.some((p) => p.quedan <= 0) && !NO_HAY.test(t)) return 'nombraste un producto AGOTADO sin decir que por el momento no hay';
   const frases = t.split(/[.!?\n;]|\s(?:pero|aunque)\s/i).filter((x) => x.trim());
   if (frases.some((f, i) => [...enteros(ps, f), ...solos.filter((p) => modelos(p).some((m) => nombra(f, m)))].some((p) => p.quedan <= 0) && !NO_HAY.test(`${f}. ${frases[i + 1] || ''}`))) return 'nombraste un producto AGOTADO sin decir que por el momento no hay';
+  if (armadaMal(r.respuesta, ps)) return 'confundiste el precio de la lámpara armada con el de la desarmada: escribe «desarmada en {precio N} y armada en {precio M}», donde M es la fila ARMADA de esa misma lámpara';
   if (cruzado(r.respuesta, ps)) return 'cada {precio N} debe ir justo después del nombre completo de ese mismo producto, en la misma frase';
   if (/https?:|www\.|\b[\w-]+\.(?:com|net|org|ve|me|ly|io|app|co|shop|store|info|link|xyz)\b/i.test(t)) return 'hay un enlace que no es de la tienda';
   if (/\b(?:stock|quedan?|unidades|existencias?|disponibles?)\D{0,12}(?<!\w)\d+\b(?!\s*d[ií]as)|(?<!\w)\d+\s+(?:en stock|unidad|disponible|pieza)/i.test(t)) return 'no se dice cuántas unidades quedan';
@@ -141,6 +158,8 @@ const TE_LA_PASO = /\bte\s+l[ao]s?\s+(?:paso|env[ií]o|mando|muestro)\b/i, QUIER
 const Y_DEL = /^\W*(?:y|e)\s+(?:(?:las?|los|el|del?|una?)\s+)+[^?.,\n]{2,30}\W*$/i, OTRA_COSA = /cu[aá]nt|preci|cuest|\bval|tien|tra[ei]|\bhay|color|sirv|funci|env[ií]|entreg|pag|garant|horari/i;
 const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
+  // De qué se viene hablando: solo esas explicaciones van a la IA.
+  const hablan = charla.slice(-6).map((x) => x.t).join(' '), nombres = nombrados(todos, hablan).map((p) => plano(p.nombre)); d = { ...d, TEMAS: (d.GUIA || []).filter((g) => g.si.test(plano(hablan)) || nombres.some((x) => g.de.test(x))).map((g) => g.t) };
   const suyos = charla.filter((x) => x.de === 'cliente').slice(-2), ultima = charla.filter((x) => x.de === 'tienda').at(-1)?.t || '';
   // «Mándame fotos» · «¿De cuál?» · «Del S88»: vale lo que pidió antes, si aún no se le enviaron.
   const ver = pideVer(suyos.at(-1)?.t || '') || (suyos.length > 1 && pideVer(suyos[0].t) && !ultima.includes(VISTAS)) || (ultima.includes(VISTAS) && ((Y_DEL.test(suyos.at(-1)?.t || '') && !OTRA_COSA.test(suyos.at(-1).t)) || SOLO_MAS(suyos.at(-1)?.t || '')));
@@ -177,6 +196,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     if (consulta && (d.PREGUNTADO || []).some((q) => plano(q) === plano(consulta))) consulta = null;
     if (consulta && !/consult|averig|avis|confirm|pregunt/i.test(texto)) texto = `${texto} Lo consulto y te aviso, dame un momento.`.trim();
     if (consulta && !texto.includes('?') && !charla.some((x) => x.t.includes(MIENTRAS))) texto += ` ${MIENTRAS}`;
+    if (d.ANOCHE && texto && !/\bbuen[oa]s\b/i.test(texto)) texto = `¡${(new Date(ahora).getUTCHours() + 20) % 24 < 12 ? 'Buenos días' : 'Buenas tardes'}! ${texto}`;
     // Con fotos también se termina en pregunta.
     if (van.length && !texto.includes('?')) texto = `${texto || (van.length > 1 ? 'Aquí te las paso.' : 'Aquí te la paso.')} ${van.length > 1 && !van[0].todas ? '¿Cuál te gusta más?' : '¿Qué te parece?'}`;
     return { texto, persona: r.persona === true, ...(consulta && { consulta }), ...(van.length && { fotos: van }) };
