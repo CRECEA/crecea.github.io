@@ -205,3 +205,35 @@ test('un «null» escrito por la IA no se envía, y si no dice el producto se le
   let a, k = 0; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; ia = async () => orden({ accion: 'vender', pregunta: 'null', productos: k++ ? [{ producto: 'AUDIFONOS S88', cantidad: 1, precio: null }] : [], pagos: [{ metodo: 'zinli', monto: null }] });
   assert.equal(await dile('vendi 1 s88 zinli'), 'x'); assert.equal(k, 2); assert.equal(a.productos[0].producto, 'AUDIFONOS S88');
 });
+const voz = (conv, url = 'https://zernio.com/api/v1/whatsapp/media/123', mas) => msj(conv, '', { attachments: [{ type: 'audio', url, payload: { voice: true } }], ...mas });
+test('escucha las notas de voz de dueños y clientes, y solo da su llave a Zernio', async () => {
+  const pedidos = [], antes = globalThis.fetch; let oido = 'Cuántos S88 quedan', estado = 200, ultimo, veces = 0;
+  globalThis.fetch = async (u, o) => { u = String(u); if (!/media|cdn/.test(u)) return antes(u, o); pedidos.push([u, o.headers?.authorization]); return u.includes('/media/9') ? new Response(null, { status: 302, headers: { location: 'https://cdn.meta.com/x' } }) : new Response(new Uint8Array(70000), { status: estado }); };
+  const run = env.AI.run; env.AI.run = async (m, o) => { if (!m.includes('whisper')) return run(m, o); veces++; assert.ok(o.audio.length > 9e4); assert.match(o.initial_prompt, /audifonos s88/); assert.equal(o.language, 'es'); return { text: ` ${oido} ` }; };
+  ia = async (o) => { ultimo = o.messages.at(-1).content; return orden({ accion: 'productos', texto: 's88' }); };
+  await manda(voz('yo')); await pasa(3e3); assert.equal(ultimo, 'Cuántos S88 quedan'); assert.match(enviados.at(-1)[1], /^Escuché: «Cuántos S88 quedan»\n\nAUDIFONOS S88: quedan 4/); assert.deepEqual(pedidos, [['https://zernio.com/api/v1/whatsapp/media/123?accountId=cta', 'Bearer z']]);
+  // Una redirección se sigue sin la llave; otra dirección ni se pide.
+  pedidos.length = 0; await manda(voz('yo', 'https://zernio.com/api/v1/whatsapp/media/9')); await pasa(3e3); assert.deepEqual(pedidos.map((x) => x[1]), ['Bearer z', undefined]); pedidos.length = 0;
+  for (const u of ['https://malo.com/api/v1/whatsapp/media/1', 'http://zernio.com/api/v1/whatsapp/media/1', 'https://zernio.com.malo.co/media', 'https://zernio.com/api/v1/keys?x=media']) { await manda(voz('yo', u)); await pasa(3e3); assert.match(enviados.at(-1)[1], /^No pude entender/); } assert.equal(pedidos.length, 0);
+  // Con los clientes apagados no se escucha a nadie; encendidos, sí, y sin repetirles lo que dijeron.
+  veces = 0; await manda(voz('c')); await pasa(6e4); assert.equal(veces, 0); await enciende(); ia = async (o) => { ultimo = o.messages.at(-1).content; return bien('Claro'); }; await manda(voz('c')); await pasa(6e4); assert.equal(ultimo, 'Cuántos S88 quedan'); assert.equal(enviados.at(-1)[1], 'Claro');
+  // Si no se entiende o ya no existe, pide que lo escriban; si falla la red, reintenta y no lo deja mudo.
+  oido = ' '; await manda(voz('yo')); await pasa(3e3); assert.match(enviados.at(-1)[1], /^No pude entender/); estado = 400; oido = 'x'; await manda(voz('yo')); await pasa(3e3); assert.match(enviados.at(-1)[1], /^No pude entender/);
+  const k = enviados.length; estado = 503; await manda(voz('yo')); await pasa(6e5); assert.equal(enviados.length, k + 1); assert.match(enviados.at(-1)[1], /^No pude entender/);
+  // Las órdenes también valen habladas, y se corrige lo que suena igual.
+  estado = 200; ia = async (o) => { ultimo = o.messages.at(-1).content; return orden({}); }; oido = 'CUÁL ES LA TAZA, PAGÓ POR SINLI'; await manda(voz('yo')); await pasa(3e3); assert.equal(ultimo, 'Cuál es la tasa, pagó por Zinli'); oido = 'Barra cliente.'; await manda(voz('yo')); await pasa(2e4); assert.match(enviados.at(-1)[1], /Modo cliente/); oido = 'Barra admin'; await manda(voz('yo')); await pasa(2e4); assert.match(enviados.at(-1)[1], /^Modo administrador/);
+  estado = 200; oido = 'Apagar clientes.'; await manda(voz('yo')); await pasa(3e3); assert.match(enviados.at(-1)[1], /Clientes apagado/);
+});
+test('una venta y un precio dictados se confirman por escrito', async () => {
+  const antes = globalThis.fetch; globalThis.fetch = async (u, o) => (String(u).includes('/media/') ? new Response(new Uint8Array(9)) : antes(u, o)); let oido, hecho = 0; const run = env.AI.run; env.AI.run = async (m, o) => (m.includes('whisper') ? { text: oido } : run(m, o));
+  const habla = async (t, o) => { oido = t; if (o) ia = async () => orden(o); await manda(voz('yo')); await pasa(3e3); return enviados.at(-1)[1]; }, s88 = (precio) => [{ producto: 'AUDIFONOS S88', cantidad: 1, precio }], precio = { accion: 'precio', productos: s88(80) };
+  assert.match(await habla('el S88 cuesta 80', precio), /^Escuché: «el S88 cuesta 80»\n\n¿Cambio[^]*S88: \$80 BCV \(ahora \$18 BCV\)/); await pasa(3e3); assert.match(await habla('Sí.'), /por escrito/); await pasa(3e3); assert.match(await dile('s88', { accion: 'productos', texto: 's88' }), /\$18 BCV/);
+  await habla('el S88 cuesta 80', precio); await pasa(3e3); assert.match(await dile('no', { accion: 'otra' }), /Escríbeme|hablas/); await pasa(3e3); await dile('sí', { accion: 'otra' }); assert.match(await dile('s88', { accion: 'productos', texto: 's88' }), /\$18 BCV/);
+  await habla('el S88 cuesta 80', precio); await pasa(3e3); assert.match(await dile('Sí', precio), /\$80 BCV \(antes \$18 BCV\)/);
+  crecea.preparar_venta = () => ({ codigo: 'v1', propuesta: 'Venta', fecha: 'hoy', productos: ['1 S88'], total: '$15', pagos: [] }); crecea.confirmar = () => { hecho++; return { resultado: 'Guardada.' }; };
+  assert.match(await habla('vendí un S88 por zinli', { accion: 'vender', productos: s88(null), pagos: [{ metodo: 'zinli', monto: null }] }), /^Escuché[^]*¿La guardo/); await pasa(3e3); assert.match(await habla('Sí'), /necesito que me lo escribas/); assert.equal(hecho, 0); await pasa(3e3); assert.match(await dile('sí'), /^Listo/); assert.equal(hecho, 1);
+});
+test('un audio que falla no se lleva por delante otra respuesta', async () => {
+  await enciende(); const antes = globalThis.fetch; let malo = true; globalThis.fetch = async (u, o) => (String(u).includes('/media/') ? new Response(new Uint8Array(9), { status: malo ? 503 : 200 }) : antes(u, o)); const run = env.AI.run; env.AI.run = async (m, o) => (m.includes('whisper') ? { text: 'cuánto cuesta' } : run(m, o));
+  ia = async () => bien('A'); falla = 4; await manda(msj('c', 'hola')); await pasa(70e3); await manda(voz('c')); await pasa(4e5); malo = false; await pasa(6e5); assert.equal(enviados.filter((x) => x[0] === 'c').length, 1); assert.equal((await chats.get('c').storage.get('pend')).length, 0);
+});

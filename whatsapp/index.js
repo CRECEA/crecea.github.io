@@ -1,5 +1,6 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
 import { atiende, atiendeDueno } from './charla.js';
+import { escucha, VOZ } from './voz.js';
 import { plano, usd, bs, usdABs, verTasa } from '../app/logica.js';
 
 const S = 1e3, MIN = 60 * S, H = 60 * MIN;
@@ -11,12 +12,12 @@ export const TIEMPOS = {
   viejo: H,             // mensajes atrasados o del historial: no se contestan
   guarda: 7 * 24 * H,   // conversación sin movimiento: se borra
 };
-const TOPE_DIA = 40, SOLO = { audio: '[nota de voz]', image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
+const TOPE_DIA = 40, SOLO = { audio: VOZ, image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
 const cifras = (x) => String(x || '').replace(/\D/g, '');
 const obj = (espacio, nombre) => { const o = espacio.get(espacio.idFromName(nombre)); return async (ruta, d) => (await o.fetch(`https://x/${ruta}`, { method: 'POST', body: JSON.stringify(d || {}) })).json(); };
 const esDueno = (env, tel) => !!tel && (env.DUENOS || '').split(',').some((x) => cifras(x) === tel);
 // Un dueño puede hablar como cliente para probar el bot: /cliente entra y /admin sale. Apagar clientes funciona siempre.
-const MODO = /^\s*(?:\/\s*|modo\s+)(cliente|admin|administrador|due[nñ]o)\s*[.!]?\s*$/i, INTERRUPTOR = /^\s*(?:encender|prender|activar|apagar|desactivar|pausar)\s+clientes\s*[.!]?\s*$/i, esOrden = (t) => MODO.test(t) || INTERRUPTOR.test(t);
+const MODO = /^\s*(?:\/\s*|(?:modo|barra)\s+)(cliente|admin|administrador|due[nñ]o)\s*[.!]?\s*$/i, INTERRUPTOR = /^\s*(?:encender|prender|activar|apagar|desactivar|pausar)\s+clientes\s*[.!]?\s*$/i, esOrden = (t) => MODO.test(t) || INTERRUPTOR.test(t);
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
 // Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
@@ -79,7 +80,7 @@ export class Chat {
     const tipo = m.attachments?.[0]?.type, texto = [m.text?.trim().slice(0, 1500), tipo && (SOLO[tipo] || SOLO.file), e.metadata?.referredProduct && '[pregunta por un producto del catálogo que no puedes ver: pregunta cuál es]'].filter(Boolean).join(' ') || '[mensaje sin texto]';
     const charla = [...((await this.s.get('charla')) || []), { id: m.platformMessageId, de: sale ? 'tienda' : 'cliente', t: texto, ts }]; await this.s.put('charla', charla.slice(-24));
     if (sale && dueno) return;
-    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto });
+    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto, ...(tipo === 'audio' && m.attachments[0].url && { audio: m.attachments[0].url }) });
     await this.s.put({ pend, conv: { id: m.conversationId, cuenta: e.account.id, nombre: m.sender?.name && !sale ? m.sender.name : e.conversation?.participantName || '', tel, dueno } });
     // Probando como cliente espera lo mismo que con uno de verdad.
     const rapido = dueno && (pend.some((x) => esOrden(x.t)) || !(ahora - ((await this.s.get('modo')) || 0) < TIEMPOS.modo));
@@ -95,14 +96,25 @@ export class Chat {
       console.error(x?.message); const n = ((await this.s.get('intentos')) || 0) + 1;
       if (n < 4) { await this.s.put('intentos', n); return this.s.setAlarm(Date.now() + n * MIN); }
       // A un dueño se le atiende mensaje por mensaje: se descarta solo el que falló.
-      await this.quita(conv.dueno ? (await this.s.get('salida'))?.van || pend.slice(0, 1) : pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
+      await this.quita(conv.dueno ? (await this.s.get('salida'))?.van || pend.slice(0, 1) : (await this.s.get('salida'))?.para || pend); if (!conv.dueno) await this.avisa(conv, 'No pude contestarle').catch(() => {});
     }
   }
-  olvida() { return this.s.delete(['charla', 'pend', 'salida', 'propuesta', 'ensayo', 'corte', 'intentos', 'conv', 'modo']); }
+  olvida() { return this.s.delete(['charla', 'pend', 'salida', 'propuesta', 'ensayo', 'corte', 'intentos', 'conv', 'modo', 'dictado']); }
   // Quita solo lo atendido: si llegó algo nuevo mientras tanto, sigue pendiente.
   async quita(hechos) {
     const quedan = ((await this.s.get('pend')) || []).filter((x) => !hechos.some((h) => h.id === x.id)); await this.s.put('pend', quedan); await this.s.delete(['salida', 'intentos']);
     await this.s.setAlarm(Date.now() + (quedan.length ? S : TIEMPOS.guarda));
+  }
+  // Cambia cada nota de voz por lo que dice, justo antes de contestar: lo que no se va a atender no se escucha.
+  async oye(conv, pend) {
+    const voces = pend.filter((x) => x.audio); if (!voces.length) return pend;
+    const n = await this.crecea('buscar_productos', {}).catch(() => ({})), nombres = (n.productos || []).filter((p) => p.quedan > 0).map((p) => p.nombre), dicho = new Map();
+    await Promise.all(voces.map(async (x) => {
+      try { dicho.set(x.id, await escucha(this.env, x.audio, conv.cuenta, nombres)); }
+      catch (e) { console.error(e?.message); if (((await this.s.get('intentos')) || 0) < 2) throw e; dicho.set(x.id, null); }
+    }));
+    const cambia = (x) => { if (!dicho.has(x.id)) return x; const { audio, ...r } = x, t = dicho.get(x.id); return t ? { ...r, t: r.t.replace(VOZ, () => t), ...(audio && { voz: t }) } : r; };
+    await this.s.put({ pend: ((await this.s.get('pend')) || []).map(cambia), charla: ((await this.s.get('charla')) || []).map(cambia) }); return pend.map(cambia);
   }
   async anota(t) { await this.s.put('charla', [...((await this.s.get('charla')) || []), { id: crypto.randomUUID(), de: 'tienda', t, ts: Date.now() }].slice(-24)); }
 
@@ -113,7 +125,7 @@ export class Chat {
     // Un envío que ya se intentó se repite igual, con su misma clave: pudo haber llegado. Si no se intentó y el cliente siguió escribiendo, se piensa otra vez.
     let sal = await this.s.get('salida'); if (sal && !sal.intentada && !mismos(sal.para, pend)) sal = null;
     if (!sal) {
-      const saber = await this.saber(), r = await atiende(this.env.AI, ...(await this.catalogo(saber)), (await this.s.get('charla')).slice(-16), saber.notas.map((x) => x.t));
+      pend = await this.oye(conv, pend); const saber = await this.saber(), r = await atiende(this.env.AI, ...(await this.catalogo(saber)), (await this.s.get('charla')).slice(-16), saber.notas.map((x) => x.t));
       // Mientras pensaba pudo escribir el cliente o alguien de la tienda: entonces esto ya no vale.
       if (!mismos((await this.s.get('pend')) || [], pend)) return;
       sal = { ...r, clave: crypto.randomUUID(), para: pend }; await this.s.put('salida', sal);
@@ -136,12 +148,16 @@ export class Chat {
     await this.s.put('ensayo', [...ens, { de: 'tienda', t: a.texto || '(no contesto)', ts: Date.now() }].slice(-16)); return `${a.texto || '(Aquí no contestaría nada.)'}${a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}`;
   }
   async alDueno(conv, pend) {
-    const p = pend[0], modo = (await this.s.get('modo')) || 0, cliente = p.ts - modo < TIEMPOS.modo, fin = pend.findIndex((x) => esOrden(x.t)),
+    const modo = (await this.s.get('modo')) || 0, cliente = pend[0].ts - modo < TIEMPOS.modo; if (!(await this.s.get('salida'))) pend = await this.oye(conv, cliente ? pend : pend.slice(0, 1));
+    const p = pend[0], fin = pend.findIndex((x) => esOrden(x.t)),
       // Como cliente, los mensajes seguidos se contestan juntos.
       van = cliente && fin !== 0 ? pend.slice(0, fin < 0 ? pend.length : fin) : [p], hilo = [...((await this.s.get('charla')) || []).filter((x) => x.id !== p.id && x.ts <= p.m), { id: p.id, de: 'cliente', t: p.t, ts: p.m }];
     let sal = await this.s.get('salida');
     if (!sal) {
-      const texto = p.t, orden = plano(texto).replace(/[^\p{L}\p{N} ]/gu, '').trim(), guardada = await this.s.get('propuesta'),
+      // Un precio dictado se guarda cuando lo confirma por escrito: entonces vale como si lo hubiera escrito.
+      const dictado = await this.s.get('dictado'), acepta = /^\s*s[ií]\W*$/i.test(p.t), repite = dictado && !p.voz && acepta && p.m >= Math.floor(dictado.vista / S) * S + S ? dictado.t : null; if (dictado) await this.s.delete('dictado');
+      if (repite) hilo.splice(0, hilo.length, { id: p.id, de: 'cliente', t: repite, ts: p.m });
+      const texto = repite || p.t, orden = plano(texto).replace(/[^\p{L}\p{N} ]/gu, '').trim(), guardada = await this.s.get('propuesta'),
         // WhatsApp da la hora en segundos: un «sí» solo vale si se escribió después de recibir el resumen.
         prop = guardada && p.m >= Math.floor(guardada.vista / S) * S + S ? guardada.codigo : null, prueba = /^prueba\b[\s:,.-]*/i.exec(texto), pasa = MODO.exec(texto)?.[1].toLowerCase();
       let r;
@@ -152,23 +168,29 @@ export class Chat {
       else if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', conserva: true }; }
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
       else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { texto: t, cierra: true }; }
+      else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
+      else if (guardada && p.voz && acepta) r = { texto: `Para ${guardada.anula ? 'anular' : 'guardar'} la venta necesito que me lo escribas: SÍ.`, conserva: true };
+      else if (dictado && acepta && !repite) r = { texto: 'Por seguridad, ese precio confírmalo por escrito. Mándame otra vez el precio y después escribe SÍ.', conserva: true };
       else if (guardada && !prop) r = { texto: `Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta: SÍ o NO.`, conserva: true };
       else if (orden === 'estado') { const t = await tienda(this.env)('estado'); r = { texto: `Clientes: ${t.encendido ? 'encendido' : 'apagado'}.${t.humano + TIEMPOS.dentro > Date.now() ? ' Ahora mismo callado porque alguien de ustedes escribió hace poco.' : ''}`, propuesta: prop }; }
       else if (prueba) r = { texto: await this.ensaya(texto.slice(prueba[0].length)), propuesta: prop };
       else {
         // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
-        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { anula: guardada?.anula }));
+        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { anula: guardada?.anula, dictado: !!p.voz }));
         // Lo recién enseñado se prueba sin las respuestas de antes.
         if (r.ensenado) await this.s.delete('ensayo');
       }
       if (modo && !cliente && !pasa) { await this.s.delete(['modo', 'ensayo']); r.texto = `(Pasó un rato sin mensajes, así que volviste a modo administrador.)\n\n${r.texto}`; }
       if (cliente && INTERRUPTOR.test(texto)) await this.s.put('modo', Date.now());
+      // Lo escuchado se enseña, para que se vea si entendió mal.
+      if (!cliente && p.voz) r.texto = `Escuché: «${p.voz}»\n\n${r.texto}`;
       sal = { ...r, van, clave: crypto.randomUUID() }; await this.s.put({ salida: sal, ...(r.cierra && { corte: Date.now() }) });
       // La propuesta nueva no se puede confirmar hasta que su resumen se haya entregado.
       if (!r.conserva && r.propuesta !== guardada?.codigo) await this.s.delete('propuesta');
     }
     await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); await this.anota(sal.texto);
     if (sal.propuesta && (await this.s.get('propuesta'))?.codigo !== sal.propuesta) await this.s.put('propuesta', { codigo: sal.propuesta, vista: Date.now(), anula: !!sal.anula });
+    if (sal.dictado) await this.s.put('dictado', { t: sal.dictado, vista: Date.now() });
     await this.quita(sal.van || [p]);
   }
 
