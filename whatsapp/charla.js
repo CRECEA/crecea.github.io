@@ -25,6 +25,11 @@ function elige(ps, video) {
 }
 export const anotadas = (fotos, t) => (fotos?.length ? `${t}\n${VISTAS}${fotos[0].todas ? `: todas las de ${fotos[0].todas}` : ''}]` : t);
 
+// Si la tienda está abierta ahora («1-6 8:30-18:00»), o null si no se sabe. La IA se equivoca comparando horas.
+export function abierta(x, t = Date.now()) {
+  const m = /^(\d)-(\d) (\d+):(\d+)-(\d+):(\d+)$/.exec(x || '')?.slice(1).map(Number); if (!m) return null;
+  const f = new Date(t - 4 * 36e5), dia = f.getUTCDay(), min = f.getUTCHours() * 60 + f.getUTCMinutes(); return dia >= m[0] && dia <= m[1] && min >= m[2] * 60 + m[3] && min < m[4] * 60 + m[5];
+}
 const ORDEN_CLIENTE = (d, ps, notas, ahora) => `Atiendes el WhatsApp de ${d.NOMBRE}. Hoy es ${horaVE(ahora)} en Venezuela.
 
 Cómo escribes:
@@ -54,7 +59,7 @@ ${ps.some((p) => p.fotos) ? `- Parece que el cliente quiere ver fotos. Si es as�
 En "productos" pon el número de cada producto de la lista que nombres en tu respuesta.
 
 Datos de la tienda: ${d.DATOS} Web: ${d.WEB}
-${d.TEMAS?.length ? `\nLo que la tienda explica de estos productos. Úsalo con tus palabras y en corto, solo lo que venga al caso; lo que no esté aquí se consulta:\n${d.TEMAS.map((x) => `- ${x}`).join('\n')}\n` : ''}${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}${d.HORARIO ? `\nHorario de la tienda: ${d.HORARIO}. Si preguntan por el horario, a qué hora abren o cierran o qué días trabajan, responde con esto, aunque arriba haya otra cosa; lo de las entregas o el delivery solo si preguntan por entregas. Escribe las horas igual ("8am", "6pm"). Si preguntan por un día concreto o si están abiertos ahora, di primero sí o no, según el horario y la hora de hoy. Fuera de ese horario tú sigues atendiendo con normalidad por este chat: responde lo que pregunten y no menciones que está cerrado si no te lo preguntan. Si lo preguntan, di el horario y que por aquí le atiendes igual.\n` : ''}
+${d.TEMAS?.length ? `\nLo que la tienda explica de estos productos. Úsalo con tus palabras y en corto, solo lo que venga al caso; lo que no esté aquí se consulta:\n${d.TEMAS.map((x) => `- ${x}`).join('\n')}\n` : ''}${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}${d.HORARIO ? `\nHorario de la tienda: ${d.HORARIO}.${abierta(d.ABIERTO, ahora) === null ? '' : ` Ahora mismo la tienda está ${abierta(d.ABIERTO, ahora) ? 'ABIERTA' : 'CERRADA'}.`} Si preguntan por el horario, a qué hora abren o cierran o qué días trabajan, responde con esto, aunque arriba haya otra cosa; lo de las entregas o el delivery solo si preguntan por entregas. Escribe las horas tal como están ahí. Si solo preguntan qué horario tienen o a qué hora abren o cierran, da el horario y nada más: no empieces con sí o no ni digas si ahora está abierta o cerrada. Solo si preguntan por un día concreto o si están abiertos ahora, di primero sí o no, según el horario y la hora de hoy. Fuera de ese horario tú sigues atendiendo con normalidad por este chat: responde lo que pregunten y no menciones que está cerrado si no te lo preguntan. Si lo preguntan, di el horario y que por aquí le atiendes igual.\n` : ''}
 Lista de productos:
 ${ps.map((p, i) => `${i + 1}. ${p.nombre} | ${p.precio || 'sin precio'}${p.divisas ? ` | en divisas ${p.divisas}` : ''} | ${p.quedan > 0 ? 'disponible' : 'AGOTADO'}${p.quedan > 0 && p.fotos?.length ? ` | con ${p.fotos.some(esVideo) ? 'fotos y video' : 'fotos'}` : ''}`).join('\n')}`;
 
@@ -109,7 +114,7 @@ function armadaMal(texto, ps) {
 }
 const NO_HAY = /\bno\s+(?:(?:lo|la|los|las|nos|me|se)\s+)?(?:hay|tenemos|tengo|queda|quedan|est[áa]n?|contamos|encuentra|encuentran)|agotad|acab(?:ó|aron|ado)/i;
 // «de 8 a 6» es un horario, no dinero, solo hablando de cuándo se trabaja.
-const DE_HORAS = /(?<=\b(?:trabaj|abrimos|abiert|atend|horario|s[aá]bado)[^.!?\n]{0,60})\b(?:de|desde las)\s+8(?::00)?\s*(?:a\.?\s?m\.?)?\s+(?:a|hasta las)\s+6(?::00)?(?![\d:])(?:\s*p\.?\s?m\b\.?)?(?!\s*(?:d[oó]lar|bol[ií]v|bs|usd|bcv|\$))/gi;
+const DE_HORAS = /(?<=\b(?:trabaj|abrimos|abiert|atend|horario|s[aá]bado)[^.!?\n]{0,60})\b(?:de|desde las)\s+8(?::[0-5]\d)?\s*(?:a\.?\s?m\.?)?\s+(?:a|hasta las)\s+6(?::00)?(?![\d:])(?:\s*p\.?\s?m\b\.?)?(?!\s*(?:d[oó]lar|bol[ií]v|bs|usd|bcv|\$))/gi;
 const CIFRA = /\b(?:cuestan?|valen?|salen?|precios?)\s+(?:(?:es|de|solo|sólo|apenas|en|a|unos)\s+)*\d+\b|\b(?:en|a|por|son|total|ser[ií]an?)\s+(?:(?:de|solo|sólo|apenas|unos)\s+)*\d+\b(?!\s+(?!(?:cada|por|y|o|si|para|el|la|los|las|pero|nada|con)\b)\p{L})|\b(?:un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\p{L}+|veinti?\p{L}*|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|mil)\s+(?:d[óo]lar|bol[ií]var)/iu;
 // Números y enlaces que la tienda enseñó («el delivery cuesta 3$») se pueden decir, pero solo hablando de lo mismo.
 const LARGO = /\+?\d(?:[\s.-]?\d){6,}/g, ENLACE = /[\w.@:/?=&%+-]+\.[a-z]{2,}[\w/?=&%+-]*/gi, NUM = /(?:[$€]\s*|\b(?:bs|usd|ref)\.?\s*)?(?<![\p{L}\p{N}.,])\d[\d.,]*(?<![.,])(?![\p{L}\p{N}])(?:\s*(?:[$€]|(?:bs|usd|d[oó]lar(?:es)?|bol[ií]var(?:es)?)(?![\p{L}])))?/giu;
@@ -174,10 +179,16 @@ const sueltas = (t) => plano(t).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function faltaPara(r, ps) {
   const c = typeof r.consulta === 'string' ? plano(r.consulta) : ''; if (!/delivery|entrega|domicilio/.test(c) || !/cuant|preci|cuest|cost|cobr|\bval/.test(c)) return false;
   const q = (plano(r.respuesta).match(/[^.!¿?\n]*\?/g) || []).join(' '), ks = claves(c), sabe = !/\bno (?:ha|se|dijo|menciono|especific)/.test(c);
-  const zona = /\b(?:al|hasta|(?:a|para|en)(?! (?:domicilio|casa|el cliente|una?s?|comprar|llevar|que)\b)) \w|\b(?:zona|sector|urbanizacion|direccion|barrio|calle|avenida)\b:? (?!del? cliente)\w/.test(c.replace(/\b(?:para|en|a) (?:el|la|los|las) (?:reloj|audifono|lampara|impresora|producto|cliente)\w*/g, ' ')), lleva = sabe && (/\bllev|\bcompr/.test(c) || ps.some((p) => parecido(p, ks).puntos));
+  // «para unos audífonos» o «por el T900» dicen qué lleva, no a dónde va.
+  const cosas = new Set(ps.flatMap((p) => [...claves(p.nombre)])), donde = c.replace(/\ben cuanto\b/g, ' ').replace(/\b(?:para|por|a|en|de|con)\s+((?:(?:el|la|los|las|un|una|unos|unas|ese|esa|esos|esas|este|esta|estos|estas|su|sus|\d+|dos|tres|par|combo|juego|de)\s+)*)([\p{L}\p{N}]+)/gu, (m, _, w) => (cosas.has(raiz(w)) || /^(?:producto|cliente|compra|pedido|domicilio|casa|comprar|llevar|que)/.test(w) ? ' ' : m));
+  const zona = /\b(?:a|al|para|por|hasta|en) \w|\b(?:zona|sector|urbanizacion|direccion|barrio|calle|avenida)\b:? (?!del? cliente)\w/.test(donde), lleva = sabe && (/\bllev|\bcompr/.test(c) || ps.some((p) => parecido(p, ks).puntos));
+  // «unos audífonos» no dice cuáles: es concreto si nombra algo que solo tiene un producto, o un modelo (t900).
+  const concreto = [...ks].some((w) => { const n = ps.filter((p) => !p.armada && claves(p.nombre).has(w)).length; return n === 1 || (n && /[a-z]\d|\d[a-z]/.test(w)); });
+  const cual = /\bmodelo|\bcual(?:es)? (?:de|te|quier|prefier|dese)/.test(q) || [...q.matchAll(/\b(?:cual(?:es)?|que) (?:de (?:los|las) )?([\p{L}\p{N}]+)/gu)].some((m) => cosas.has(raiz(m[1])));
+  if (cual && !concreto) return true;
   return (/\bzona|donde|ubicaci|direcci|sector|que parte/.test(q) && !zona) || (/\bproducto|que (?:te gustaria|vas a|quieres|deseas) (?:llevar|comprar|pedir)/.test(q) && !lleva);
 }
-const soloPregunta = (t) => { const x = t.split(/(?<=[.!?\n])\s*/).map((f) => (/consult|averig|pregunt|confirm|\bavis|un momento/i.test(f) ? f.replace(/^[^¿]*/, '').replace(/^¿\p{L}/u, (m) => m.toUpperCase()) : f)).filter((f) => f.trim()).join(' ').trim(); return x.startsWith('¿') ? `Claro, ¿${x[1].toLowerCase()}${x.slice(2)}` : x; };
+const soloPregunta = (t) => { const x = t.split(/(?<=[.!?\n])\s*/).map((f) => (/consult|averig|pregunt|confirm|\bavis|\bindico|un momento/i.test(f) ? f.replace(/^[^¿]*/, '').replace(/^¿\p{L}/u, (m) => m.toUpperCase()) : f)).filter((f) => f.trim()).join(' ').trim(); return x.startsWith('¿') ? `Claro, ¿${x[1].toLowerCase()}${x.slice(2)}` : x; };
 const DESPIDE = /\b(?:gracias|chao|chau|adios|hasta (?:luego|manana|pronto)|nos vemos|cuidate|bendiciones|feliz (?:dia|tarde|noche)|nada mas|eso es todo)\b/;
 const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
