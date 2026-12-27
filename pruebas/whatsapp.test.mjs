@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, familia, pagoMovil, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, binance, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -502,4 +502,13 @@ test('envía los datos del pago móvil exactos, solo cuando los piden y sin que 
   ia = async () => bien('', { persona: true }); await manda(msj('p', 'ya hice el pago móvil')); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'p').at(-1)[1], /Muchas gracias!.*¿Me envías el comprobante/);
   // Si la IA los escribe por su cuenta, no salen.
   ia = async () => bien('Claro, paga al 04129999999. ¿Algo más?'); await manda(msj('e', 'aceptan pago móvil?')); await pasa(6e4); assert.doesNotMatch(enviados.filter((x) => x[0] === 'e').at(-1)[1], /0412/);
+});
+test('envía los datos de Binance exactos y no los confunde con los del pago móvil', async () => {
+  const B = 'Datos de Binance:\nCorreo: ana.x1998@correo.com\nAlias: Anax';
+  for (const n of ['Binance, correo ana.x1998@correo.com, alias Anax', 'binance ana.x1998@correo.com alias: Anax', 'Binance seria ana.x1998@correo.com\nalias: Anax.']) assert.equal(binance([n]).texto, B, n);
+  assert.equal(binance(['binance a@b.com o c@d.com']).texto, null); assert.equal(binance(["binance d'ana@b.com"]).texto, null); assert.equal(binance(['Aceptamos Binance']), null); assert.equal(binance(['escribe a a@b.com']), null);
+  for (const [t, u, a, x] of [['pásame los datos de binance', '', '', 'binance'], ['datos para pagar por binance', '', '', 'binance'], ['a qué correo de binance te pago?', '', '', 'binance'], ['cuál es tu binance?', '', '', 'binance'], ['pásame los datos', '', 'pago por binance', 'binance'], ['pásame los datos', '¿Pagas por Binance?', 'pago móvil', 'binance'], ['sí', '¿Te envío los datos de Binance?', '', 'binance'], ['pásame los datos para pagar', '', '', 'movil'], ['pásame los datos del pago móvil', '', 'binance', 'movil'], ['dame los datos del pago móvil y de binance', '', '', 'movil,binance'], ['aceptan binance?', '', '', ''], ['pásame los datos de binance, no los de pago móvil', '', '', 'binance'], ['me pasas el correo para pagar?', '', '', 'binance'], ['cuál es tu ID de binance?', '', '', 'binance'], ['te paso mis datos de binance?', '', '', ''], ['no los de binance, pásame los datos del pago móvil', '', '', 'movil'], ['ya pagué por binance', '', '', ''], ['datos para pagar por zelle', '', '', '']]) assert.equal(pideDatos(t, u, a).join(), x, t);
+  await enciende(); assert.match(await dile('Aprende: Binance, correo ana.x1998@correo.com, alias Anax', { accion: 'nota' }), /^Aprendido[^]*Correo: ana\.x1998@correo\.com\nAlias: Anax\n/); await dile('Aprende: pago móvil 04121112233 12345678 0102', { accion: 'nota' });
+  let ve = ''; ia = async (o) => { ve = o.messages[0].content; return bien('Claro, aquí te los paso.'); }; await manda(msj('c', 'me pasas los datos de binance?')); await pasa(6e4);
+  const r = enviados.filter((x) => x[0] === 'c').at(-1)[1]; assert.ok(r.includes(`\n\n${B}\n\nCuando hagas el pago`), r); assert.doesNotMatch(r, /0412/); assert.doesNotMatch(ve, /ana\.x1998|Anax|04121112233/);
 });
