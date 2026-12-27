@@ -1,5 +1,5 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
-import { MODELO, anotadas, atiende, atiendeDueno, transmite } from './charla.js';
+import { MODELO, anotadas, atiende, atiendeDueno, porModelo, transmite } from './charla.js';
 import { Estudio, deEstudio } from './estudio.js';
 import { ARMADAS, GUIA, NOMBRES } from './guia.js';
 import { escucha, VOZ } from './voz.js';
@@ -47,6 +47,9 @@ async function fotosDe(env) {
   catch (x) { console.error('Fotos:', x?.message); album.en = Date.now() - 9 * MIN; }
   return album.de;
 }
+// Los dueños también dicen «q10», pero Crecea lo tiene con otro nombre.
+const suNombre = (x) => { if (typeof x !== 'string') return x; const xs = Object.entries(NOMBRES).filter(([k, [n]]) => !porModelo(k, x) && porModelo(n, x)); return xs.length === 1 ? xs[0][0] : x; };
+const aCrecea = (n, a) => (n === 'buscar_productos' && a?.texto ? { ...a, texto: suNombre(a.texto) } : n === 'preparar_venta' ? { ...a, productos: a.productos.map((p) => ({ ...p, producto: suNombre(p.producto) })) } : a);
 const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = nombreFijo(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
 const tienda = (env) => obj(env.TIENDA, 'tienda');
 
@@ -300,7 +303,7 @@ export class Chat {
       else if (prueba) r = { ...(await this.ensaya(texto.slice(prueba[0].length))), propuesta: prop };
       else {
         // El hilo empieza de nuevo después de guardar o descartar, para no mezclar ventas.
-        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, a), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { abiertas: (await tienda(this.env)('consulta')).abiertas, anula: guardada?.anula, dictado: !!p.voz }));
+        const desde = (await this.s.get('corte')) || 0; r = await atiendeDueno(this.env.AI, (n, a) => this.crecea(n, aCrecea(n, a)), hilo.filter((x) => x.ts >= desde || x.id === p.id).slice(-10), prop, Object.assign(await this.saber(), { abiertas: (await tienda(this.env)('consulta')).abiertas, anula: guardada?.anula, dictado: !!p.voz }));
         // Lo recién enseñado se prueba sin las respuestas de antes.
         if (r.ensenado) await this.s.delete('ensayo');
       }

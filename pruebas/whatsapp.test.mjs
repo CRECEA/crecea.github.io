@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche } from '../whatsapp/index.js';
-import { abierta, reparo } from '../whatsapp/charla.js';
+import { abierta, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -441,4 +441,19 @@ test('avisa a los dueños cuando vuelve el cupo de IA, una sola vez y no de noch
   // Con dos dueños, si a uno le falla el envío se repite solo el suyo.
   env.DUENOS = '+58 412-1112233,+58 424-0000000'; ia = nada; await manda(msj('dos', 'estado')); await manda(msj('yo', 'relojes?')); await pasa(2e4); enviados = []; ia = async () => bien('Hola'); const de = (c) => enviados.filter((x) => x[0] === c).length, red = globalThis.fetch;
   globalThis.fetch = async (u, o) => (String(u).includes('/dos/') ? new Response('no', { status: 403 }) : red(u, o)); await bot.scheduled({}, env); await bot.scheduled({}, env); assert.deepEqual([de('yo'), de('dos')], [1, 0]); globalThis.fetch = red; await bot.scheduled({}, env); await bot.scheduled({}, env); assert.deepEqual([de('yo'), de('dos')], [1, 1]);
+});
+test('entiende el modelo solo, escrito como sea, aunque en Crecea se llame de otra forma', async () => {
+  const P = (id, nombre, quedan = 3) => ({ id, nombre, precio: '$16,00', quedan }); crecea.buscar_productos = () => ({ productos: [P('q', 'AUDÍFONOS DOBLE'), P('g', 'GT56 reloj inteligente rosa'), P('z', 'Samsung AUDÍFONOS MODELO ZARCILLO'), P('c', 'SMARTWATCH C15pro', 0), ...PS], metodos_de_pago: ['zinli'], tasa_de_hoy: 100 }); env.PRECIOS = '{"audifonos doble":22,"gt56 reloj inteligente rosa":20}';
+  await enciende(); let k = 0, pide = []; const va = async (c, t, rs) => { k = 0; pide = []; ia = async (o) => { pide.push(o.messages[0].content); return rs[Math.min(k++, rs.length - 1)]; }; await manda(msj(c, t)); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)?.[1]; };
+  const no = bien('Por los momentos no contamos con ese modelo. ¿Buscas otro?', { no_hay: true }), si = bien('Claro, los audífonos dobles Q10 están en {precio 1}. ¿Son para ti?', { productos: [1] });
+  for (const t of ['Quiero unos Q10', 'q10', 'tienes los Q 10?', 'precio q-10']) { assert.equal(await va(t, t, [no, si]), 'Claro, los audífonos dobles Q10 están en $22 BCV. ¿Son para ti?', t); assert.match(pide[0], /acaba de nombrar, por su modelo: AUDÍFONOS DOBLES Q10 \(número 1, disponible\)/); assert.match(pide[1], /sí hay lo que pide: AUDÍFONOS DOBLES Q10/); }
+  assert.match(await va('g', 'el gts6 cuanto', [bien('El reloj GTS 6 está en {precio 2}. ¿Te gusta?', { productos: [2] })]), /GTS 6 está en \$20 BCV/); assert.equal(k, 1);
+  // Lo agotado y lo que de verdad no existe se siguen negando.
+  for (const t of ['tienes el c15?', 'tienes el q100?', 'quiero 10 cables']) { await va(t, t, [no]); assert.equal(k, 1, t); }
+  // Un «no hay» de un color, o de otro modelo que de verdad no hay, es correcto; negar el que sí está, no.
+  for (const [t, r] of [['tienes el q10 en rojo?', bien('En rojo no hay. ¿Te sirve negro?')], ['ya tengo los q10, tienen el c15?', bien('Por ahora no hay C15 Pro. ¿Buscas otro?', { productos: [4] })], ['tengo q10, hay z99?', bien('Ese no lo tenemos. ¿Buscas otro?', { no_hay: true })]]) { await va(`x${t}`, t, [r]); assert.equal(k, 1, t); }
+  await va('w', 'hay q10?', [bien('No hay Q10. ¿Buscas otro?', { productos: [1] }), si]); assert.equal(k, 2);
+  for (const [n, t, x] of [['RELOJ X10', 's88 x 10', false], ['RELOJ X10', 's88 x10', false], ['RELOJ X10', 'el x10', true], ['WATCH 7', 'el watch7', true], ['RELOJ SERIE 11', 'la serie 11', true], ['RELOJ H11', 'h111', false], ['AUDÍFONOS Q10', 'q100', false]]) assert.equal(porModelo(n, t), x, t);
+  // El dueño también puede decir «q10».
+  let a; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; ia = async (o) => (pide = [o.messages[0].content], orden({ accion: 'vender', productos: [{ producto: 'q10', cantidad: 1, precio: null }], pagos: [{ metodo: 'zinli', monto: null }] })); await manda(msj('yo', 'vendi 1 q10 por zinli')); await pasa(3e3); assert.equal(a.productos[0].producto, 'audifonos doble'); assert.match(pide[0], /AUDÍFONOS DOBLES Q10 = AUDÍFONOS DOBLE\n/); ia = async () => orden({ accion: 'vender', productos: [{ producto: 's88 x 10', cantidad: 10, precio: null }], pagos: [{ metodo: 'zinli', monto: null }] }); await manda(msj('yo', 'vendi s88 x 10 por zinli')); await pasa(3e3); assert.equal(a.productos[0].producto, 's88 x 10');
 });

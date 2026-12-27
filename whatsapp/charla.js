@@ -1,5 +1,6 @@
 // Lo que el bot dice. Los datos salen de Crecea y el código revisa cada respuesta antes de enviarla.
 import { plano, verTasa } from '../app/logica.js';
+import { NOMBRES } from './guia.js';
 
 export const MODELO = '@cf/google/gemma-4-26b-a4b-it';
 const horaVE = (t) => new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', weekday: 'long', hour: 'numeric', minute: '2-digit' });
@@ -60,11 +61,16 @@ En "productos" pon el número de cada producto de la lista que nombres en tu res
 
 Datos de la tienda: ${d.DATOS} Web: ${d.WEB}
 ${d.TEMAS?.length ? `\nLo que la tienda explica de estos productos. Úsalo con tus palabras y en corto, solo lo que venga al caso; lo que no esté aquí se consulta:\n${d.TEMAS.map((x) => `- ${x}`).join('\n')}\n` : ''}${notas.length ? `\nLo que te enseñó la tienda. Síguelo: manda sobre los datos de arriba, pero no sobre los precios ni la disponibilidad de la lista. Copia sus números y enlaces tal cual:\n${notas.map((n) => `- ${n}`).join('\n')}\n` : ''}${d.HORARIO ? `\nHorario de la tienda: ${d.HORARIO}.${abierta(d.ABIERTO, ahora) === null ? '' : ` Ahora mismo la tienda está ${abierta(d.ABIERTO, ahora) ? 'ABIERTA' : 'CERRADA'}.`} Si preguntan por el horario, a qué hora abren o cierran o qué días trabajan, responde con esto, aunque arriba haya otra cosa; lo de las entregas o el delivery solo si preguntan por entregas. Escribe las horas tal como están ahí. Si solo preguntan qué horario tienen o a qué hora abren o cierran, da el horario y nada más: no empieces con sí o no ni digas si ahora está abierta o cerrada. Solo si preguntan por un día concreto o si están abiertos ahora, di primero sí o no, según el horario y la hora de hoy. Fuera de ese horario tú sigues atendiendo con normalidad por este chat: responde lo que pregunten y no menciones que está cerrado si no te lo preguntan. Si lo preguntan, di el horario y que por aquí le atiendes igual.\n` : ''}
+${d.NOMBRA ? `El cliente acaba de nombrar, por su modelo: ${d.NOMBRA}.\n` : ''}Muchos clientes escriben solo el modelo ("q10", "s 88", "el t900"): búscalo en la lista antes de decir que no hay.
 Lista de productos:
 ${ps.map((p, i) => `${i + 1}. ${p.nombre} | ${p.precio || 'sin precio'}${p.divisas ? ` | en divisas ${p.divisas}` : ''} | ${p.quedan > 0 ? 'disponible' : 'AGOTADO'}${p.quedan > 0 && p.fotos?.length ? ` | con ${p.fotos.some(esVideo) ? 'fotos y video' : 'fotos'}` : ''}`).join('\n')}`;
 
 // Los modelos (S88, T900) que solo tiene un producto sirven para reconocerlo en el texto aunque la IA no lo declare.
 const modelos = (p) => (p.nombre.match(/\b[a-z]+\d\w*\b/gi) || []).map((m) => m.toUpperCase());
+// El modelo solo, escrito como sea: «q10», «Q 10», «q-10», «c15» por C15pro, «watch7». En «S88 x 10», la equis es de cantidad.
+const siglas = (x) => [...plano(x).matchAll(/(?<![\p{L}\p{N}])(\p{L}{1,5})[\s-]?(\d{1,4})(?!\d)/gu)].map((m) => [m[1], m[2]]);
+export const porModelo = (x, t) => siglas(x).some(([a, b]) => new RegExp(`${a === 'x' ? '(?<!\\d\\s*)' : ''}(?<![\\p{L}\\p{N}])${a}${a === 'x' ? '-?' : '[\\s-]*'}${b}(?!\\d)`, 'u').test(plano(t)));
+const COLOR = /\bcolor|\b(?:roj|negr|blanc|azul|celest|rosad|verd|morad|lila|gris|dorad|platead|naranj|beige|crema|amarill)/;
 const nombra = (t, m) => new RegExp(`(?<![\\w/.])${m}\\b`, 'i').test(t);
 const MARCA = /\{\s*(precio|divisas|bolivares)\s*(\d+)\s*\}/gi, LA_TASA = /\{\s*tasa\s*\}/gi, marcas = (t) => [...t.matchAll(MARCA)].map((m) => +m[2]);
 // Palabras con las que se reconoce un producto en una frase; los modelos pesan más.
@@ -198,9 +204,20 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   // «Mándame fotos» · «¿De cuál?» · «Del S88»: vale lo que pidió antes, si aún no se le enviaron.
   const ver = pideVer(suyos.at(-1)?.t || '') || (suyos.length > 1 && pideVer(suyos[0].t) && !ultima.includes(VISTAS)) || (ultima.includes(VISTAS) && ((Y_DEL.test(suyos.at(-1)?.t || '') && !OTRA_COSA.test(suyos.at(-1).t)) || SOLO_MAS(suyos.at(-1)?.t || '')));
   const pide = charla.some((x) => x.de === 'cliente' && PIDE_DIVISAS.test(x.t)), bs = charla.some((x) => x.de === 'cliente' && PIDE_BS.test(x.t)), ps = todos.map((p) => ({ ...p, ...(!pide && { divisas: null }), ...(!bs && { bolivares: null }), fotos: ver ? p.fotos || [] : null }));
+  // Lo que nombra por su modelo en lo último que escribió: se le dice a la IA, y no se le deja contestar que no hay si lo hay.
+  const suyo = suyos.at(-1)?.t || '', con = ps.filter((p) => porModelo(`${p.nombre} · ${p.alias || ''}`, suyo)), hay = con.filter((p) => p.quedan > 0), num = (p) => ps.indexOf(p) + 1;
+  if (con.length) d.NOMBRA = con.map((p) => `${p.nombre} (número ${num(p)}, ${p.quedan > 0 ? 'disponible' : 'AGOTADO'})`).join('; ');
+  // Si pregunta por un color, o también por otro modelo que no hay, un «no hay» puede ser verdad: ahí solo cuenta si niega el que sí está.
+  const raros = [...plano(suyo).matchAll(/(?<![\p{L}\p{N}])\p{L}{1,4}-?\d+/gu)].some((m) => !con.some((p) => porModelo(`${p.nombre} · ${p.alias || ''}`, m[0]))), solo = !raros && con.every((p) => p.quedan > 0);
+  const niegaLo = (r) => {
+    if (!hay.length || COLOR.test(plano(suyo)) || typeof r?.respuesta !== 'string' || !Array.isArray(r.productos)) return null;
+    const fs = r.respuesta.split(/[.!?;,\n]|\s(?:pero|aunque)\s/i).filter((f) => NO_HAY.test(f)), mal = hay.filter((p) => fs.some((f) => porModelo(p.nombre, f)));
+    const xs = mal.length ? mal : solo && (r.no_hay || fs.length) && !hay.some((p) => r.productos.includes(num(p)) || marcas(r.respuesta).includes(num(p))) ? hay : [];
+    return xs.length ? `sí hay lo que pide: ${xs.map((p) => `${p.nombre}, número ${num(p)}`).join('; ')}. Ofrécelo con su precio` : null;
+  };
   const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si, consulta: nada('string'), ...(ver && { fotos: { type: 'array', items: { type: 'integer' } } }) }); let nota = '', sinFoto = false;
   for (let i = 0; i < 2; i++) {
-    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')) || otraForma(r, ps, pedida(charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t)));
+    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')) || niegaLo(r) || otraForma(r, ps, pedida(charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t)));
     let van = ver && Array.isArray(r?.fotos) ? elige([...new Set(r.fotos)].map((n) => ps[n - 1]).filter((p) => p?.quedan > 0), QUIERE_VIDEO((pideVer(suyos.at(-1).t) ? suyos.at(-1) : suyos[0]).t)) : [];
     // Las fotos son del producto del que se habla: el que nombra la respuesta o el modelo que escribió el cliente.
     const otras = van.length && ajenas(r, ps, suyos.map((x) => x.t).join(' '));
@@ -274,7 +291,9 @@ Reglas de "vender":
 - "credito" es true si dijo que quedan debiendo o fiado; entonces no preguntes cómo pagan y deja "pagos" vacío. "fecha" solo si dijo que fue otro día; si fue hoy, null. No inventes nada: lo que no dijo va en null.
 - "pregunta": solo si falta cuál producto, cuántos o cómo pagaron, una pregunta corta; si no, null.
 Lista de productos:
-${n.productos.map((p) => p.nombre).join('\n')}`;
+${n.productos.map((p) => p.nombre).join('\n')}${otros(n.productos)}`;
+// Los modelos que no salen en el nombre de Crecea («q10»), para que apunte la venta o el precio al que es.
+function otros(ps) { const xs = ps.flatMap((p) => { const o = NOMBRES[plano(p.nombre).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim()]; return o ? [`${o[0]} = ${p.nombre}`] : []; }); return xs.length ? `\n\nTambién los llaman así; escribe siempre el nombre de la derecha:\n${xs.join('\n')}` : ''; }
 export const entiende = (ia, n, charla, ahora = Date.now()) => piensa(ia, ORDEN_DUENO(n, ahora), charla, 'orden', obj({
   accion: { type: 'string', enum: ['vender', 'ventas', 'productos', 'precio', 'nota', 'olvidar', 'tasa', 'anular', 'otra'] },
   productos: { type: 'array', items: obj({ producto: txt, cantidad: { type: 'integer' }, precio: nada('number') }) },
