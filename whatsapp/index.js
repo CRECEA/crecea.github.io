@@ -1,5 +1,5 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
-import { anotadas, atiende, atiendeDueno, transmite } from './charla.js';
+import { MODELO, anotadas, atiende, atiendeDueno, transmite } from './charla.js';
 import { Estudio, deEstudio } from './estudio.js';
 import { ARMADAS, GUIA, NOMBRES } from './guia.js';
 import { escucha, VOZ } from './voz.js';
@@ -54,7 +54,21 @@ async function firmado(crudo, firma, secreto) {
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
   return /^[0-9a-f]{64}$/.test(firma) && crypto.subtle.verify('HMAC', k, Uint8Array.from(firma.match(/../g), (x) => parseInt(x, 16)), new TextEncoder().encode(crudo));
 }
+async function zernio(env, ruta, d, clave) {
+  const r = await fetch(`https://zernio.com/api/v1/inbox/conversations/${ruta}`, { method: 'POST', headers: { authorization: `Bearer ${env.ZERNIO}`, 'content-type': 'application/json', ...(clave && { 'idempotency-key': clave }) }, body: JSON.stringify(d), signal: AbortSignal.timeout(20 * S) });
+  if (!r.ok) throw new Error(`Zernio ${r.status} ${(await r.text()).slice(0, 200)}`); return r.json().catch(() => ({}));
+}
+// Si se había acabado el cupo de IA y ya volvió, se lo dice a los dueños. De noche espera, y sin nadie a quien escribir ni lo mira.
+async function volvio(env) {
+  const t = await tienda(env)('estado'), van = Object.values(t.duenos).filter((d) => esDueno(env, d.tel) && Date.now() - d.ts < 23 * H); if (!t.sinCupo || !van.length || noche(env)) return;
+  // Ya comprobado, solo queda avisar a quien falte: no se gasta más IA.
+  if (!t.vuelta) try { await env.AI.run(MODELO, { messages: [{ role: 'user', content: 'Hola' }], max_tokens: 1 }); await tienda(env)('estado', { vuelta: [] }); } catch (x) { if (!SIN_CUPO.test(x?.message)) console.error(x?.message); return; }
+  const dichos = [...(t.vuelta || [])], message = `Ya volvió el cupo de IA: el bot responde otra vez.${t.encendido ? ' A los clientes que quedaron esperando les contesto yo.' : '\n\nPara probarlo, escribe /cliente y hazle una pregunta. Para que atienda al público, escribe: encender clientes'}`;
+  for (const d of van) if (!dichos.includes(d.tel)) try { await zernio(env, `${d.conv}/messages`, { accountId: d.cuenta, message }, `volvio-${t.sinCupo}-${d.tel}`); dichos.push(d.tel); await tienda(env)('estado', { vuelta: dichos }); } catch (x) { console.error(x?.message); }
+  if (van.every((d) => dichos.includes(d.tel))) await tienda(env)('estado', { sinCupo: 0 });
+}
 export default {
+  async scheduled(e, env) { await volvio(env); },
   async fetch(p, env) {
     if (p.method !== 'POST' || new URL(p.url).pathname !== '/zernio') return new Response('Bot de Crecea', { status: 404 });
     if (!env.FIRMA) return new Response('Sin activar', { status: 503 });
@@ -71,10 +85,14 @@ export class Tienda {
   alarm() { return this.estudio.alarm(); }
   async fetch(p) {
     const d = await p.json(); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
-    const e = { encendido: false, humano: 0, duenos: {}, ...(await this.s.get('e')) };
+    // «sinCupo»: desde cuándo falta. Empieza en 1 porque se publicó con el cupo agotado.
+    const e = { encendido: false, humano: 0, duenos: {}, sinCupo: 1, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
     if ('encendido' in d) e.encendido = d.encendido;
     if (d.dueno) e.duenos[d.dueno.conv] = d.dueno;
+    // Si se acaba otra vez después de volver, empieza de nuevo.
+    if ('sinCupo' in d) { e.sinCupo = d.sinCupo && ((!e.vuelta && e.sinCupo) || d.sinCupo); e.vuelta = null; }
+    if (d.vuelta && e.sinCupo) e.vuelta = d.vuelta;
     if (Object.keys(d).length) await this.s.put('e', e);
     return Response.json(e);
   }
@@ -204,9 +222,10 @@ export class Chat {
 
   // Sin cupo de IA no se queda callado: lo dice, avisa a la tienda y contesta lo pendiente cuando vuelve.
   async sinCupo(conv, pend) {
+    await tienda(this.env)('estado', { sinCupo: Date.now() });
     const hoy = ((await this.s.get('pend')) || []).filter((x) => pend.some((y) => y.id === x.id)); if (!hoy.length) return;
     if (conv.dueno) {
-      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: 'Se acabó el cupo gratis de IA, así que este mensaje no lo pude procesar y no anoté nada. Puede tardar hasta 24 horas en volver. Escríbemelo otra vez más tarde.' }, `cupo-${hoy[0].id}`);
+      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: 'Se acabó el cupo gratis de IA, así que este mensaje no lo pude procesar y no anoté nada. Puede tardar hasta 24 horas en volver. Cuando vuelva te aviso por aquí y me lo escribes otra vez.' }, `cupo-${hoy[0].id}`);
       // Una orden que venga detrás no usa la IA: se atiende aparte.
       const o = hoy.findIndex((x) => esOrden(x.t)); return this.quita(o > 0 ? hoy.slice(0, o) : hoy);
     }
@@ -364,8 +383,5 @@ export class Chat {
     if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
     const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
   }
-  async zernio(ruta, d, clave) {
-    const r = await fetch(`https://zernio.com/api/v1/inbox/conversations/${ruta}`, { method: 'POST', headers: { authorization: `Bearer ${this.env.ZERNIO}`, 'content-type': 'application/json', ...(clave && { 'idempotency-key': clave }) }, body: JSON.stringify(d), signal: AbortSignal.timeout(20 * S) });
-    if (!r.ok) throw new Error(`Zernio ${r.status} ${(await r.text()).slice(0, 200)}`); return r.json().catch(() => ({}));
-  }
+  zernio(ruta, d, clave) { return zernio(this.env, ruta, d, clave); }
 }

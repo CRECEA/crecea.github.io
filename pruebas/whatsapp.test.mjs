@@ -429,3 +429,16 @@ test('sin cupo de IA no se queda callado y contesta lo pendiente cuando vuelve',
   // Una nota de voz de noche y sin cupo no se queda reintentando.
   reloj = Date.parse('2027-01-23T23:00:00-04:00'); await enciende(); let veces = 0; const run = env.AI.run, red = globalThis.fetch; globalThis.fetch = async (u, o) => (/media/.test(String(u)) ? new Response(new Uint8Array(70000)) : red(u, o)); env.AI.run = async () => { veces++; return nada(); }; await manda(voz('r')); await pasa(3 * 36e5); env.AI.run = run; globalThis.fetch = red; assert.equal(veces, 1); assert.equal(de('r').length, 1); assert.match(de('r')[0], /fuera de horario/);
 });
+test('avisa a los dueños cuando vuelve el cupo de IA, una sola vez y no de noche', async () => {
+  const nada = async () => { throw new Error('4006: you have used up your daily free allocation'); }, yo = () => enviados.filter((x) => x[0] === 'yo').map((x) => x[1]); let veces = 0; const run = env.AI.run; env.AI.run = (...a) => { veces++; return run(...a); };
+  env.NOCHE = '22-8'; reloj = Date.parse('2027-01-15T12:00:00-04:00'); ia = nada; await bot.scheduled({}, env); assert.equal(veces, 0); await enciende(); await manda(msj('yo', 'apagar clientes')); await pasa(3e3); enviados = [];
+  await bot.scheduled({}, env); assert.deepEqual([yo(), veces], [[], 1]);
+  // De noche no molesta, y si WhatsApp falla lo intenta en la siguiente vuelta.
+  ia = async () => bien('Hola'); reloj = Date.parse('2027-01-15T23:00:00-04:00'); await bot.scheduled({}, env); assert.equal(veces, 1); reloj = Date.parse('2027-01-16T08:30:00-04:00'); falla = 1; await bot.scheduled({}, env); assert.equal(yo().length, 0); assert.equal(veces, 2);
+  falla = 0; await bot.scheduled({}, env); assert.equal(yo().length, 1); assert.equal(veces, 2); assert.match(yo()[0], /Ya volvió[^]*\/cliente[^]*encender clientes/); await bot.scheduled({}, env); assert.equal(yo().length, 1); const antes = veces;
+  // Si se acaba otra vez, vuelve a vigilar; pasadas 23 horas sin que escriban no se les puede avisar y no gasta.
+  ia = nada; await manda(msj('yo', 'relojes?')); await pasa(2e4); enviados = []; ia = async () => bien('Hola'); reloj += 24 * 36e5; const v = veces; await bot.scheduled({}, env); assert.equal(veces, v); await manda(msj('yo', 'estado')); await pasa(3e3); enviados = []; await bot.scheduled({}, env); assert.equal(yo().length, 1); assert.ok(veces > antes);
+  // Con dos dueños, si a uno le falla el envío se repite solo el suyo.
+  env.DUENOS = '+58 412-1112233,+58 424-0000000'; ia = nada; await manda(msj('dos', 'estado')); await manda(msj('yo', 'relojes?')); await pasa(2e4); enviados = []; ia = async () => bien('Hola'); const de = (c) => enviados.filter((x) => x[0] === c).length, red = globalThis.fetch;
+  globalThis.fetch = async (u, o) => (String(u).includes('/dos/') ? new Response('no', { status: 403 }) : red(u, o)); await bot.scheduled({}, env); await bot.scheduled({}, env); assert.deepEqual([de('yo'), de('dos')], [1, 0]); globalThis.fetch = red; await bot.scheduled({}, env); await bot.scheduled({}, env); assert.deepEqual([de('yo'), de('dos')], [1, 1]);
+});

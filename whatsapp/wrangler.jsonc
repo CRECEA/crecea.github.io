@@ -7,6 +7,8 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "ai": { "binding": "AI" },
+  // Cada media hora, y solo si se acabó el cupo de IA, mira si ya volvió para avisar a los dueños.
+  "triggers": { "crons": ["*/30 * * * *"] },
   "services": [{ "binding": "CRECEA", "service": "crecea-conexion" }],
   "durable_objects": { "bindings": [{ "name": "CHAT", "class_name": "Chat" }, { "name": "TIENDA", "class_name": "Tienda" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Chat", "Tienda"] }],

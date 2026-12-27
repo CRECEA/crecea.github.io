@@ -1,7 +1,7 @@
 // Lo que el bot dice. Los datos salen de Crecea y el código revisa cada respuesta antes de enviarla.
 import { plano, verTasa } from '../app/logica.js';
 
-const MODELO = '@cf/google/gemma-4-26b-a4b-it';
+export const MODELO = '@cf/google/gemma-4-26b-a4b-it';
 const horaVE = (t) => new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', weekday: 'long', hour: 'numeric', minute: '2-digit' });
 const fechaVE = (t) => new Date(t - 4 * 36e5).toISOString().slice(0, 10);
 export async function piensa(ia, system, charla, nombre, schema, otra = true, max = 900) {
