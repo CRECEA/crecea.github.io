@@ -408,12 +408,12 @@ test('sin cupo de IA no se queda callado y contesta lo pendiente cuando vuelve',
   const nada = async () => { throw new Error('4006: you have used up your daily free allocation of 10,000 neurons'); }, de = (c) => enviados.filter((x) => x[0] === c).map((x) => x[1]);
   reloj = Date.parse('2027-01-15T18:17:00-04:00'); await enciende(); ia = nada; await manda(msj('c', 'que precio el delivery?')); await pasa(6e4);
   assert.equal(de('c').length, 1); assert.match(de('c')[0], /un momento/); assert.equal(de('yo').length, 1); assert.match(de('yo')[0], /cupo[^]*Ana[^]*delivery/);
-  await manda(msj('c', 'Hola?')); await pasa(36e5); assert.equal(de('c').length, 1); assert.equal(de('yo').length, 1);
+  await manda(msj('c', 'Hola?')); await pasa(3 * 36e5); assert.equal(de('c').length, 1); assert.equal(de('yo').length, 1);
   let visto; ia = async (o) => { visto = o.messages.slice(1).map((x) => x.content).join('|'); return bien('¿Para qué zona sería?'); }; await pasa(36e5); assert.deepEqual(de('c').slice(1), ['¿Para qué zona sería?']); assert.match(visto, /delivery[^]*Hola/);
   // Si alguien de la tienda ya le contestó, no repite.
   ia = nada; await manda(msj('z', 'hola')); await pasa(6e4); await manda(nuestro('z', 'Ya te atiendo')); ia = async () => bien('Hola'); await pasa(26 * 36e5); assert.equal(de('z').length, 1);
   // A un dueño se lo dice en el momento, también probando como cliente.
-  enviados = []; await manda(msj('yo', '/cliente')); await pasa(2e3); ia = nada; await manda(msj('yo', 'Hola, que precio el delivery?')); await pasa(6e4); assert.equal(de('yo').length, 2); assert.match(de('yo')[1], /cupo gratis de IA[^]*8:00/);
+  enviados = []; await manda(msj('yo', '/cliente')); await pasa(2e3); ia = nada; await manda(msj('yo', 'Hola, que precio el delivery?')); await pasa(6e4); assert.equal(de('yo').length, 2); assert.match(de('yo')[1], /cupo gratis de IA[^]*24 horas/);
   // La orden que viene detrás de una consulta sí se cumple.
   enviados = []; await manda(msj('yo', 'y los relojes?')); await manda(msj('yo', 'apagar clientes')); await pasa(6e4); assert.match(de('yo').join('|'), /cupo gratis[^]*Clientes apagado/); await enciende();
   // Si WhatsApp falla, se repite solo lo que faltó y no se pierde la pregunta.
@@ -422,4 +422,10 @@ test('sin cupo de IA no se queda callado y contesta lo pendiente cuando vuelve',
   // Si se hizo de noche mientras pensaba, manda el horario de noche.
   env.NOCHE = '22-8'; reloj = Date.parse('2027-01-21T21:59:45-04:00'); await enciende(); ia = async () => { reloj = Date.parse('2027-01-21T22:00:05-04:00'); return nada(); }; await manda(msj('u', 'hola')); await pasa(12e4); assert.equal(de('u').length, 1); assert.match(de('u')[0], /fuera de horario/);
   ia = async () => bien('Buen día, ¿qué buscas?'); await pasa(11 * 36e5); assert.deepEqual(de('u').slice(1), ['Buen día, ¿qué buscas?']);
+  // Avisado antes de las 10 p. m., de noche no se repite; y si una persona lo resolvió, lo siguiente que pregunte se avisa otra vez.
+  ia = nada; reloj = Date.parse('2027-01-22T21:45:00-04:00'); await enciende(); await manda(msj('t', 'hay relojes?')); await pasa(4 * 36e5); assert.equal(de('t').length, 1); assert.equal(de('yo').length, 1);
+  ia = async () => bien('Sí, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual(de('t').slice(1), ['Sí, ¿cuál buscas?']);
+  ia = nada; reloj = Date.parse('2027-01-23T10:00:00-04:00'); await enciende(); await manda(msj('s', 'hola')); await pasa(6e4); await manda(nuestro('s', 'Ya te atiendo')); await pasa(4 * 36e5); await manda(msj('yo', 'estado')); await manda(msj('s', 'y audífonos?')); await pasa(3 * 6e4); assert.equal(de('yo').filter((x) => /cupo gratis/.test(x)).length, 2);
+  // Una nota de voz de noche y sin cupo no se queda reintentando.
+  reloj = Date.parse('2027-01-23T23:00:00-04:00'); await enciende(); let veces = 0; const run = env.AI.run, red = globalThis.fetch; globalThis.fetch = async (u, o) => (/media/.test(String(u)) ? new Response(new Uint8Array(70000)) : red(u, o)); env.AI.run = async () => { veces++; return nada(); }; await manda(voz('r')); await pasa(3 * 36e5); env.AI.run = run; globalThis.fetch = red; assert.equal(veces, 1); assert.equal(de('r').length, 1); assert.match(de('r')[0], /fuera de horario/);
 });

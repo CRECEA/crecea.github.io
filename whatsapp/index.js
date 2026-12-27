@@ -16,7 +16,8 @@ export const TIEMPOS = {
 };
 const TOPE_DIA = 40, SOLO = { audio: VOZ, image: '[imagen]', video: '[video]', sticker: '[sticker]', file: '[archivo]' };
 // Mientras la tienda duerme (NOCHE, «22-8») el bot solo avisa de que está fuera de horario; a la hora de abrir contesta lo que nadie haya contestado.
-// Cloudflare da 10.000 neuronas gratis al día, que vuelven a medianoche UTC (8 p. m. en Venezuela).
+// Cloudflare da 10.000 neuronas gratis al día. Dice que vuelven a medianoche UTC, pero suelen tardar unas 24 horas desde que se
+// agotan (cloudflare-docs#34137): no se promete hora y se vuelve a probar cada media hora, que sin cupo no gasta nada.
 const SIN_CUPO = /\b4006\b|daily free allocation/i;
 const ESPERA = 'Gracias por escribirnos. Danos un momento y te respondemos por aquí. ¿Hay algo más que quieras consultarnos?';
 const FUERA = '¡Hola! Gracias por escribirnos. Por ahora estamos fuera de horario laboral, pero te responderemos con la brevedad posible. ¿Hay algo más que quieras dejarnos anotado?';
@@ -203,29 +204,32 @@ export class Chat {
 
   // Sin cupo de IA no se queda callado: lo dice, avisa a la tienda y contesta lo pendiente cuando vuelve.
   async sinCupo(conv, pend) {
-    const dia = Math.floor(Date.now() / (24 * H)), hoy = ((await this.s.get('pend')) || []).filter((x) => pend.some((y) => y.id === x.id)); if (!hoy.length) return;
+    const hoy = ((await this.s.get('pend')) || []).filter((x) => pend.some((y) => y.id === x.id)); if (!hoy.length) return;
     if (conv.dueno) {
-      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: 'Se acabó el cupo gratis de IA de hoy, así que este mensaje no lo pude procesar y no anoté nada. Vuelve a las 8:00 p. m.; escríbemelo otra vez entonces.' }, `cupo-${hoy[0].id}`);
+      await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: 'Se acabó el cupo gratis de IA, así que este mensaje no lo pude procesar y no anoté nada. Puede tardar hasta 24 horas en volver. Escríbemelo otra vez más tarde.' }, `cupo-${hoy[0].id}`);
       // Una orden que venga detrás no usa la IA: se atiende aparte.
       const o = hoy.findIndex((x) => esOrden(x.t)); return this.quita(o > 0 ? hoy.slice(0, o) : hoy);
     }
     const t = await tienda(this.env)('estado'); if (!t.encendido || t.humano + TIEMPOS.dentro > Date.now() || noche(this.env)) return this.s.setAlarm(Date.now() + S);
     // El texto y el aviso van por separado: si uno falla se repite solo ese, y lo que escribió el cliente sigue pendiente pase lo que pase.
-    const c = await this.s.get('cupo'), va = c?.dia === dia ? c : { dia, n: 0 };
-    if (!va.dicho) try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: ESPERA }, `cupo-${dia}-${conv.id}`); va.dicho = true; } catch (x) { console.error(x?.message); }
-    if (!va.avisado) va.avisado = !!(await this.aUno(t.duenos, `Se acabó el cupo gratis de IA de hoy y no pude contestarle a ${conv.nombre || 'un cliente'}${conv.tel ? ` (+${conv.tel})` : ''}\n«${hoy.map((x) => x.t).join(' ').slice(0, 300)}»\n\n${va.dicho ? 'Le pedí que espere un momento. ' : ''}Si a las 8:00 p. m. nadie le ha contestado, le contesto yo.`, `cupo-${dia}-${conv.id}`));
+    const c = await this.s.get('cupo'), va = c?.id === hoy[0].id ? c : { id: hoy[0].id, n: 0 };
+    if (!va.dicho) try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: ESPERA }, `cupo-${va.id}`); va.dicho = true; } catch (x) { console.error(x?.message); }
+    if (!va.avisado) va.avisado = !!(await this.aUno(t.duenos, `Se acabó el cupo gratis de IA y no pude contestarle a ${conv.nombre || 'un cliente'}${conv.tel ? ` (+${conv.tel})` : ''}\n«${hoy.map((x) => x.t).join(' ').slice(0, 300)}»\n\n${va.dicho ? 'Le pedí que espere un momento. ' : ''}Contéstale tú si puedes: el cupo puede tardar hasta 24 horas en volver. Cuando vuelva, si nadie le ha contestado, lo hago yo.`, `cupo-${va.id}`));
     const otra = !(va.dicho && va.avisado) && ++va.n < 4; await this.s.put('cupo', va); await this.s.delete('intentos');
     // Mientras avisaba pudo llegar otro mensaje o contestar alguien de la tienda, que ya dejaron puesta su alarma.
-    if (mismos((await this.s.get('pend')) || [], hoy)) await this.s.setAlarm(otra ? Date.now() + va.n * MIN : (dia + 1) * 24 * H + 2 * MIN + Math.floor(Math.random() * 5 * MIN));
+    if (mismos((await this.s.get('pend')) || [], hoy)) await this.s.setAlarm(Date.now() + (otra ? va.n * MIN : H / 2 + Math.floor(Math.random() * 5 * MIN)));
   }
 
   // Una vez por noche le dice al cliente que está fuera de horario y se lo cuenta a la tienda. Lo que escribió queda pendiente hasta que abra.
   async deNoche(conv, pend, { id, abre }) {
-    pend = await this.oye(conv, pend); await this.s.delete(['salida', 'intentos']);
+    // Sin cupo, la nota de voz se escucha al abrir.
+    try { pend = await this.oye(conv, pend); } catch (x) { if (!SIN_CUPO.test(x?.message)) throw x; } await this.s.delete(['salida', 'intentos']);
     // Mientras escuchaba un audio pudo contestar alguien de la tienda o llegar otro mensaje.
     if (!mismos((await this.s.get('pend')) || [], pend)) return;
     // No todos a la vez: cada chat, en algún momento de los primeros cinco minutos.
     await this.s.setAlarm(abre + Math.floor(Math.random() * 5 * MIN)); if ((await this.s.get('noche')) === id) return;
+    // Si por esto mismo ya se le pidió esperar y la tienda ya lo sabe, no se repite.
+    const c = await this.s.get('cupo'); if (c?.id === pend[0].id && c.dicho && c.avisado) return;
     let sale = true; try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: FUERA }, `noche-${id}-${conv.id}`); } catch (x) {
       console.error(x?.message); const n = ((await this.s.get('fallos')) || 0) + 1; await this.s.put('fallos', n); if (n < 4) return this.s.setAlarm(Date.now() + n * MIN);
       sale = false;
