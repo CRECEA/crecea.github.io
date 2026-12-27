@@ -61,6 +61,12 @@ async function zernio(env, ruta, d, clave) {
   const r = await fetch(`https://zernio.com/api/v1/inbox/conversations/${ruta}`, { method: 'POST', headers: { authorization: `Bearer ${env.ZERNIO}`, 'content-type': 'application/json', ...(clave && { 'idempotency-key': clave }) }, body: JSON.stringify(d), signal: AbortSignal.timeout(20 * S) });
   if (!r.ok) throw new Error(`Zernio ${r.status} ${(await r.text()).slice(0, 200)}`); return r.json().catch(() => ({}));
 }
+// Si el texto lleva la web, sale como tarjeta con el logo y un botón: la miniatura que WhatsApp pone a los enlaces de un bot se ve borrosa.
+export function tarjeta(env, texto = '') {
+  const web = (env.WEB || '').replace(/^https?:\/\//, ''); if (!env.LOGO || !web || texto.length > 1024) return null;
+  const va = texto.match(new RegExp(`(?<![\\w.@/-])(?:https?://)?${web.replaceAll('.', '\\.')}(?![\\w@:-]|\\.\\w)((?:/[\\w%-]+)*/?(?:[?#][\\w%=&-]+)?)`, 'i')); if (!va) return null;
+  return { type: 'cta_url', header: { type: 'image', image: { link: env.LOGO } }, body: { text: texto }, action: { name: 'cta_url', parameters: { display_text: 'Ver la web', url: `https://${web}${va[1].startsWith('/') ? '' : '/'}${va[1]}` } } };
+}
 // Si se había acabado el cupo de IA y ya volvió, se lo dice a los dueños. De noche espera, y sin nadie a quien escribir ni lo mira.
 async function volvio(env) {
   const t = await tienda(env)('estado'), van = Object.values(t.duenos).filter((d) => esDueno(env, d.tel) && Date.now() - d.ts < 23 * H); if (!t.sinCupo || !van.length || noche(env)) return;
@@ -184,13 +190,13 @@ export class Chat {
   }
   // Con la misma clave, Zernio no repite lo que ya salió. Una foto que no se puede enviar no estropea la respuesta.
   async envia(conv, sal) {
-    await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: sal.texto }, sal.clave); let salen = 0;
+    await this.dice(conv.id, conv.cuenta, sal.texto, sal.clave); let salen = 0;
     for (const [i, f] of (sal.fotos || []).entries()) {
       try { await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, attachmentUrl: f.url, attachmentType: f.tipo, ...(f.pie && { message: f.pie }) }, `${sal.clave}-${i}`); salen++; }
       catch (x) { if (!/^Zernio 4(?!09|29)/.test(x?.message)) throw x; console.error(x.message); }
     }
     // WhatsApp las rechazó todas: que no se quede esperándolas.
-    const falta = sal.fotos?.length && !salen ? `No me dejó enviarte la foto. La puedes ver en la web: ${this.env.WEB}` : ''; if (falta) await this.zernio(`${conv.id}/messages`, { accountId: conv.cuenta, message: falta }, `${sal.clave}-web`);
+    const falta = sal.fotos?.length && !salen ? `No me dejó enviarte la foto. La puedes ver en la web: ${this.env.WEB}` : ''; if (falta) await this.dice(conv.id, conv.cuenta, falta, `${sal.clave}-web`);
     await this.anota(falta ? `${sal.texto}\n${falta}` : anotadas(sal.fotos, sal.texto), sal.clave);
   }
   async anota(t, id = crypto.randomUUID()) { const antes = (await this.s.get('charla')) || []; if (!antes.some((x) => x.id === id)) await this.s.put('charla', [...antes, { id, de: 'tienda', t, ts: Date.now() }].slice(-24)); }
@@ -323,7 +329,7 @@ export class Chat {
       const x = sal.cliente, quien = x.nombre || 'el cliente', { tomada } = await tienda(this.env)('consulta', { toma: { n: x.n, clave: sal.clave } });
       if (!tomada) sal.texto = `Alguien de la tienda ya le contestó a ${quien}, así que no envié la tuya.`;
       else try {
-        await this.zernio(`${x.conv}/messages`, { accountId: x.cuenta, message: x.texto }, `r-${sal.clave}`);
+        await this.dice(x.conv, x.cuenta, x.texto, `r-${sal.clave}`);
         await obj(this.env.CHAT, x.conv)('anota', { t: x.texto, id: `r-${sal.clave}` }); await tienda(this.env)('consulta', { hecha: { n: x.n, r: x.r } });
         sal.texto = `${sal.texto}Listo, le respondí a ${quien}:\n«${x.texto}»\n\nPara que lo recuerde con otros clientes, escribe «aprende ${x.n}».`;
       } catch (e) { if (!/^Zernio 4(?!09|29)/.test(e?.message)) throw e; console.error(e.message); await tienda(this.env)('consulta', { suelta: x.n }); sal.texto = `${sal.texto}WhatsApp no me dejó responderle a ${quien}. Escríbele tú desde el teléfono de la tienda.`; }
@@ -387,4 +393,11 @@ export class Chat {
     const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
   }
   zernio(ruta, d, clave) { return zernio(this.env, ruta, d, clave); }
+  // Si WhatsApp rechaza la tarjeta, el mismo texto sale normal.
+  async dice(conv, accountId, message, clave) {
+    const interactive = tarjeta(this.env, message);
+    if (interactive) try { return await this.zernio(`${conv}/messages`, { accountId, interactive }, `${clave}-tarjeta`); }
+    catch (x) { if (!/^Zernio 4(?!09|29)/.test(x?.message)) throw x; console.error(x.message); }
+    return this.zernio(`${conv}/messages`, { accountId, message }, clave);
+  }
 }

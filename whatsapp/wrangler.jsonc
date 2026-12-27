@@ -16,6 +16,8 @@
     "NOMBRE": "Tecnoding",
     "CATALOGO": "https://wa.me/c/584129336961",
     "WEB": "https://tecnoding.com",
+    // Imagen que encabeza los mensajes que llevan la web (JPG o PNG, mejor 1200 × 630). Sin ella, el enlace sale normal.
+    "LOGO": "https://tecnoding.com/assets/img/og.jpg",
     // De qué hora a qué hora (de Venezuela) solo se avisa de que está fuera de horario.
     "NOCHE": "22-8",
     // Lo que se dice si preguntan por el horario, y la pregunta con la que se termina si la respuesta no trae ninguna.

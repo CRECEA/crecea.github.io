@@ -2,7 +2,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import bot, { Chat, Tienda, TIEMPOS, noche } from '../whatsapp/index.js';
+import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
 import { abierta, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
@@ -456,4 +456,17 @@ test('entiende el modelo solo, escrito como sea, aunque en Crecea se llame de ot
   for (const [n, t, x] of [['RELOJ X10', 's88 x 10', false], ['RELOJ X10', 's88 x10', false], ['RELOJ X10', 'el x10', true], ['WATCH 7', 'el watch7', true], ['RELOJ SERIE 11', 'la serie 11', true], ['RELOJ H11', 'h111', false], ['AUDÍFONOS Q10', 'q100', false]]) assert.equal(porModelo(n, t), x, t);
   // El dueño también puede decir «q10».
   let a; crecea.preparar_venta = (x) => { a = x; return { error: 'x' }; }; ia = async (o) => (pide = [o.messages[0].content], orden({ accion: 'vender', productos: [{ producto: 'q10', cantidad: 1, precio: null }], pagos: [{ metodo: 'zinli', monto: null }] })); await manda(msj('yo', 'vendi 1 q10 por zinli')); await pasa(3e3); assert.equal(a.productos[0].producto, 'audifonos doble'); assert.match(pide[0], /AUDÍFONOS DOBLES Q10 = AUDÍFONOS DOBLE\n/); ia = async () => orden({ accion: 'vender', productos: [{ producto: 's88 x 10', cantidad: 10, precio: null }], pagos: [{ metodo: 'zinli', monto: null }] }); await manda(msj('yo', 'vendi s88 x 10 por zinli')); await pasa(3e3); assert.equal(a.productos[0].producto, 's88 x 10');
+});
+test('la web sale en una tarjeta con el logo y un botón, y si WhatsApp la rechaza sale el texto', async () => {
+  const e = { WEB: 'https://t.com', LOGO: 'https://t.com/l.jpg' }, url = (t) => tarjeta(e, t)?.action.parameters.url;
+  assert.equal(url('Míralos en https://t.com. ¿Buscas alguno?'), 'https://t.com/'); assert.equal(url('Está en t.com/producto/h11/, mira'), 'https://t.com/producto/h11/'); assert.equal(url('(https://t.com/)'), 'https://t.com/'); assert.equal(url('Mira t.com/producto/h11?color=negro.'), 'https://t.com/producto/h11?color=negro'); assert.equal(url('¿Ya viste t.com?'), 'https://t.com/');
+  for (const t of ['Hola', 'https://t.com.malo.co', 'https://malo.com/t.com', 'https://t.com@malo.co', 'ana@t.com', 'https://xt.com', `https://t.com ${'a'.repeat(1024)}`, undefined]) assert.equal(tarjeta(e, t), null, t); assert.equal(tarjeta({ WEB: e.WEB }, 'https://t.com'), null);
+  const van = []; let codigo = 200; const antes = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { if (!u.endsWith('/messages')) return antes(u, o); const b = JSON.parse(o.body); van.push([b, o.headers['idempotency-key']]); const da = codigo; if (da === 500) codigo = 200; return b.interactive && da !== 200 ? new Response('no', { status: da }) : Response.json({}); };
+  await enciende(); van.length = 0; env.LOGO = e.LOGO; ia = async () => bien('Míralos en https://t.com. ¿Buscas alguno?');
+  await manda(msj('c', 'relojes?')); await pasa(6e4); assert.equal(van.length, 1); assert.equal(van[0][0].message, undefined); assert.equal(van[0][0].interactive.body.text, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.equal(van[0][0].interactive.header.image.link, e.LOGO);
+  assert.equal((await chats.get('c').storage.get('charla')).at(-1).t, 'Míralos en https://t.com. ¿Buscas alguno?');
+  van.length = 0; codigo = 400; await manda(msj('d', 'relojes?')); await pasa(6e4); assert.equal(van.length, 2); assert.equal(van[1][0].message, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.notEqual(van[0][1], van[1][1]);
+  // Con un fallo pasajero se repite la misma tarjeta, con su misma clave, y no sale también el texto.
+  van.length = 0; codigo = 500; await manda(msj('f', 'relojes?')); await pasa(3e5); assert.equal(van.length, 2); assert.ok(van.every((x) => x[0].interactive && x[1] === van[0][1]));
 });
