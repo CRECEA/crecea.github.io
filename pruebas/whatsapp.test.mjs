@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, familia, pagoMovil, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -469,4 +469,37 @@ test('la web sale en una tarjeta con el logo y un botón, y si WhatsApp la recha
   van.length = 0; codigo = 400; await manda(msj('d', 'relojes?')); await pasa(6e4); assert.equal(van.length, 2); assert.equal(van[1][0].message, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.notEqual(van[0][1], van[1][1]);
   // Con un fallo pasajero se repite la misma tarjeta, con su misma clave, y no sale también el texto.
   van.length = 0; codigo = 500; await manda(msj('f', 'relojes?')); await pasa(3e5); assert.equal(van.length, 2); assert.ok(van.every((x) => x[0].interactive && x[1] === van[0][1]));
+});
+test('si hay varios modelos con el mismo nombre, dice cuántos y los muestra todos', async () => {
+  const P = (id, nombre, quedan = 3) => ({ id, nombre, precio: '$16,00', quedan }); crecea.buscar_productos = () => ({ productos: [P('a', 'WATCH 7'), P('b', 'WATCH 7 CON AUDÍFONOS'), P('c', 'Samsung Galaxy Watch7'), P('d', 'RELOJ INTELIGENTE T900 ULTRA'), P('e', 'RELOJ INTELIGENTE T900 PROMAX L', 0)], tasa_de_hoy: 100 });
+  env.PRECIOS = '{"watch 7":28,"watch 7 con audifonos":30,"samsung galaxy watch7":40,"reloj inteligente t900 ultra":15}'; await enciende(); let k = 0, ve = ''; ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro. ¿Cuál te gusta más?'); };
+  const va = async (c, t) => { k = 0; await manda(msj(c, t)); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)?.[1]; };
+  const lista = 'Contamos con 3 modelos Watch 7 disponibles:\n\n• Reloj Watch 7 Max: $28 BCV\n• Watch 7 con audífonos: $30 BCV\n• Reloj Samsung Galaxy Watch 7 réplica AAA: $40 BCV\n\nCuéntame, ¿cuál te interesa?';
+  for (const [i, t] of ['ah ok y el watch 7?', 'precio del watch7', 'Hola, tienen el Watch 7'].entries()) { const r = await va(`f${i}`, t); assert.match(r, /^¡Hola, buen[oa]s (?:días|tardes|noches)! Contamos/); assert.ok(r.endsWith(lista), r); assert.equal(k, 0); }
+  // Repetirlo, decir cuál o preguntar otra cosa lo contesta la IA.
+  await va('f0', 'quiero el watch 7'); assert.equal(k, 1);
+  for (const t of ['el watch 7 es resistente al agua?', 'qué es el watch 7?', 'el watch 7 es inteligente?']) { await va(`g${t}`, t); assert.equal(k, 1, t); assert.match(ve, /Hay 3 disponibles con ese nombre/); }
+  ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro, tenemos el Watch 7 Max. ¿Te lo aparto?', { productos: [1] }); }; await va('j', 'algo bueno'); await va('j', 'sí, el watch 7'); assert.equal(k, 1); assert.doesNotMatch(ve, /no dijo cuál/);
+  for (const t of ['el watch 7 max', 'watch 7 con audifonos', 'el samsung watch 7', 't900']) { await va(`h${t}`, t); assert.equal(k, 1, t); assert.doesNotMatch(ve, /disponibles con ese nombre/, t); }
+  const T = [{ nombre: 'T900 PROMAX L', quedan: 1 }, { nombre: 'T900 ULTRA', quedan: 1 }]; assert.equal(familia(T, 'el t900 pro max'), null); assert.equal(familia(T, 'T-900 precio').nombre, 'T900'); assert.equal(familia(T, 'quiero 2 t900').solo, false);
+});
+test('envía los datos del pago móvil exactos, solo cuando los piden y sin que los escriba la IA', async () => {
+  const D = 'Datos del pago móvil:\nBanco: Banco de Venezuela (0102)\nTeléfono: 04121112233\nCédula: 12345678';
+  for (const n of ['Pago móvil 04121112233 12345678 0102 Venezuela', 'pago movil: 0412-111.22.33, cédula 12.345.678, banco 0102', 'Datos del pago movil 0102 12345678 04121112233']) assert.equal(pagoMovil(['otra cosa', n])?.texto, D, n);
+  assert.match(pagoMovil(['pago movil 0134 V-12345678 04121112233']).texto, /Banesco \(0134\)[^]*Cédula: V-12345678/);
+  for (const n of ['Aceptamos pago móvil', 'llamen al 04121112233 12345678 0102']) assert.equal(pagoMovil([n]), null, n);
+  assert.match(pagoMovil(['pago móvil 04120001122 J-12345678-9 0102']).texto, /RIF: J-12345678-9$/); assert.match(pagoMovil(['pago movil 0134 11222333 04140001122', 'pago móvil 04120001122 V-12 345 678 0102']).texto, /0102[^]*04120001122[^]*V-12345678$/);
+  for (const n of ['pago móvil 04121112233 0102', 'pago móvil 04121112233 12345678', 'pago movil 04121112233 12345678 0102 o 04145556677']) assert.equal(pagoMovil(['pago movil 0134 11222333 04140001122', n]).texto, null, n);
+  assert.equal(pagoMovil(['Solo aceptamos pago móvil los lunes 04121112233 12345678 0102']).resto, 'Solo aceptamos pago móvil los lunes');
+  for (const t of ['¿me pasas el pago móvil?', 'pásame el PM']) assert.equal(pidePago(t), true, t); for (const t of ['ya tengo los datos del pago móvil', 'no me mandes los datos del pago móvil', 'te mando el pago móvil']) assert.equal(pidePago(t), false, t);
+  const of = '¿Te envío los datos del pago móvil?';
+  for (const t of ['pásame los datos del pago móvil', 'me das los datos para pagar?', 'pasame los datos porfa', 'a qué número te pago?', 'mándame el pago movil']) assert.equal(pidePago(t), true, t);
+  for (const t of ['aceptan pago móvil?', 'ya hice el pago móvil, te mando los datos', 'dame los datos del reloj', 'datos para pagar por binance', 'pasame los datos del envio', 'sí']) assert.equal(pidePago(t), false, t);
+  assert.equal(pidePago('sí por favor', of), true); assert.equal(pidePago('no', of), false); assert.equal(pidePago('sí', 'Sí, aceptamos pago móvil. ¿Deseas que te envíe los datos?'), true); assert.equal(pidePago('sí', 'Aceptamos pago móvil. ¿Es para ti?'), false);
+  await enciende(); assert.match(await dile('Aprende: pago móvil 04121112233 12345678 0102 Venezuela', { accion: 'nota' }), /^Aprendido[^]*Teléfono: 04121112233\nCédula: 12345678/);
+  let ve = ''; ia = async (o) => { ve = o.messages[0].content; return bien('Claro, aquí te paso los datos del pago móvil. ¿Cuál vas a llevar?'); }; await manda(msj('c', 'pásame los datos del pago móvil')); await pasa(6e4);
+  const r = enviados.filter((x) => x[0] === 'c').at(-1)[1]; assert.ok(r.includes(`\n\n${D}\n\nCuando hagas el pago`), r); assert.doesNotMatch(ve, /04121112233|12345678/);
+  ia = async () => bien('', { persona: true }); await manda(msj('p', 'ya hice el pago móvil')); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'p').at(-1)[1], /Muchas gracias!.*¿Me envías el comprobante/);
+  // Si la IA los escribe por su cuenta, no salen.
+  ia = async () => bien('Claro, paga al 04129999999. ¿Algo más?'); await manda(msj('e', 'aceptan pago móvil?')); await pasa(6e4); assert.doesNotMatch(enviados.filter((x) => x[0] === 'e').at(-1)[1], /0412/);
 });
