@@ -211,9 +211,11 @@ export function familia(ps, t) {
 // Los datos del pago móvil se los enseña el dueño por WhatsApp («Aprende: pago móvil…»), porque este código es público. Los escribe el código, nunca la IA: un número cambiado manda el dinero a otra persona.
 const BANCOS = { '0102': 'Banco de Venezuela', '0105': 'Mercantil', '0108': 'BBVA Provincial', '0114': 'Bancaribe', '0134': 'Banesco', '0172': 'Bancamiga', '0191': 'BNC' };
 const TEL_VE = /(?<!\d)0?(4\d\d)[\s.-]?(\d{3})[\s.-]?(\d{2})[\s.-]?(\d{2})(?!\d)/, DOC = /(?<![\d.])(?:([VEJG])\s?-?\s?)?(\d{1,2}[. ]\d{3}[. ]\d{3}|\d{6,9})(?:-(\d))?(?!\d)/i;
+// Si una nota trae los dos métodos, cada uno lee solo su parte: el ID de Binance no puede acabar de cédula.
+const parte = (n, es) => { const ts = n.split(/(?=\bbinance\b|\bpago\s*m[oó]vil\b)/i), mios = ts.filter((x) => es.test(x)); return /\bbinance\b/i.test(n) && /\bpago ?movil\b/.test(plano(n)) ? mios.join(' ') : n; };
 // Manda la última nota que trae números: si no se entiende, no se envía nada, ni siquiera los datos de antes.
 export function pagoMovil(notas) {
-  const van = notas.filter((n) => /\bpago ?movil\b/.test(plano(n)) && /\d(?:[\s.-]?\d){6}/.test(n)), n = van.at(-1); if (!n) return null;
+  const mio = (n) => parte(n, /^pago\s*m[oó]vil\b/i), van = notas.filter((n) => /\bpago ?movil\b/.test(plano(n)) && /\d(?:[\s.-]?\d){6}/.test(mio(n))), n = van.length ? mio(van.at(-1)) : ''; if (!n) return null;
   const tel = TEL_VE.exec(n), r1 = n.replace(tel?.[0] ?? '', ' | '), banco = /(?<![\d.])01\d\d(?![\d.]*\d)/.exec(r1), r2 = r1.replace(banco?.[0] ?? '', ' | '), doc = DOC.exec(r2), bien = tel && banco && doc && !/\d(?:[\s.-]?\d){4}/.test(r2.replace(doc[0], ' | ')), L = doc?.[1]?.toUpperCase();
   return { van, resto: n.replace(/\b[VEJG]\s?-?\s?(?=\d)/gi, '').replace(/\d(?:[\s.-]?\d){3,}/g, ' ').replace(/\s+/g, ' ').trim(),
     texto: bien ? `Datos del pago móvil:\nBanco: ${BANCOS[banco[0]] ? `${BANCOS[banco[0]]} (${banco[0]})` : banco[0]}\nTeléfono: 0${tel.slice(1).join('')}\n${/[JG]/.test(L || '') ? 'RIF' : 'Cédula'}: ${L ? `${L}-` : ''}${doc[2].replace(/\D/g, '')}${doc[3] ? `-${doc[3]}` : ''}` : null };
@@ -221,11 +223,11 @@ export function pagoMovil(notas) {
 // Los de Binance, igual: el correo y, si los dice, el alias y el ID.
 const CORREO = /(?<![^\s,;:<(])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ALIAS = /\b(?:alias|usuario|nick)\b[\s:=]*([^\s,;:]+)/i, ID_PAY = /\bid\b[\s:=]*(\d{6,12})(?!\d)/i;
 export function binance(notas) {
-  const van = notas.filter((n) => /\bbinance\b/i.test(n) && (/@/.test(n) || ID_PAY.test(n))), n = van.at(-1); if (!n) return null;
+  const mio = (n) => parte(n, /^binance\b/i), van = notas.filter((n) => /\bbinance\b/i.test(n) && (/@/.test(mio(n)) || ID_PAY.test(mio(n)))), n = van.length ? mio(van.at(-1)) : ''; if (!n) return null;
   const cs = [...new Set(n.match(CORREO) || [])], sin = n.replace(CORREO, ' '), alias = ALIAS.exec(sin)?.[1].replace(/\.$/, ''), id = ID_PAY.exec(sin)?.[1], bien = cs.length < 2 && !sin.includes('@') && (cs.length || id);
   return { van, resto: sin.replace(ALIAS, ' ').replace(ID_PAY, ' ').replace(/\b(?:correo|email|alias)\b[\s:]*/gi, '').replace(/\s+/g, ' ').trim(), texto: bien ? ['Datos de Binance:', cs[0] && `Correo: ${cs[0]}`, alias && `Alias: ${alias}`, id && `ID: ${id}`].filter(Boolean).join('\n') : null };
 }
-const YA_PAGO = /\bya\b.{0,20}\b(?:hice|pague|envie|realice|transferi|mande|cancele|esta)\b|\b(?:comprobante|capture|captura)\b/, OTRO_PAGO = /\b(?:binance|zinli|zelle|paypal|usdt|efectivo|divisas)\b/;
+const YA_PAGO = /\bya\b.{0,20}\b(?:hice|pague|envie|realice|transferi|mande|cancele|esta (?:hecho|listo|pagado|el pago))\b|\b(?:comprobante|capture|captura)\b/, OTRO_PAGO = /\b(?:binance|zinli|zelle|paypal|usdt|efectivo|divisas)\b/;
 const OFRECE_DATOS = (t) => { const x = plano(t); return /pago ?movil/.test(x) && /(?:envi|pas|mand|\bd[eo]y?\b|\bdar)[^.?]*\bdatos\b[^.?]*\?/.test(x); };
 // «Pásame los datos», «a qué número te pago», o un «sí» a «¿te envío los datos del pago móvil?».
 export function pidePago(t, ultima = '') {
@@ -246,7 +248,9 @@ export function pideDatos(t, ultima = '', antes = '') {
   return [u === 'binance' || /\b(?:correo|email|alias|id)\b/i.test(t) ? 'binance' : 'movil'];
 }
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
-  const datos = {}; for (const [k, f] of [['movil', pagoMovil], ['binance', binance]]) { const x = f(notas); if (x) { notas = [...notas.filter((n) => !x.van.includes(n)), x.resto]; if (x.texto) datos[k] = x.texto; } }
+  const datos = {}, hay2 = [['movil', pagoMovil(notas)], ['binance', binance(notas)]].filter(([, x]) => x), van2 = hay2.flatMap(([, x]) => x.van);
+  // Si una nota trae los dos, de ella no queda nada para la IA: el resto de uno llevaría los datos del otro.
+  for (const [k, x] of hay2) { if (x.texto) datos[k] = x.texto; if (!hay2.some(([o, y]) => o !== k && y.van.includes(x.van.at(-1)))) notas = [...notas, x.resto]; } notas = notas.filter((n) => !van2.includes(n));
   // De qué se viene hablando: solo esas explicaciones van a la IA.
   const hablan = charla.slice(-6).map((x) => x.t).join(' '), nombres = nombrados(todos, hablan).map((p) => plano(p.nombre)); d = { ...d, TEMAS: (d.GUIA || []).filter((g) => g.si.test(plano(hablan)) || nombres.some((x) => g.de.test(x))).map((g) => g.t) };
   const suyos = charla.filter((x) => x.de === 'cliente').slice(-2), ultima = charla.filter((x) => x.de === 'tienda').at(-1)?.t || '';
@@ -272,12 +276,13 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     d.NOMBRA += `. Hay ${fam.van.length} disponibles con ese nombre y no dijo cuál: contesta lo que pregunta y, si depende del modelo o quiere el precio, dile cuántos hay, nómbralos todos con su {precio N} y pregúntale en cuál está interesado`;
   }
   // Con los datos van las dos cosas: los avisa a ustedes y le pide el comprobante.
-  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, quiere = pideDatos(suyo, ultima, charla.slice(0, -1).filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')), da = quiere.filter((k) => datos[k]), son = da.map((k) => NOM[k]).join(' y ');
-  const paga = da.length ? `\n\n${da.map((k) => datos[k]).join('\n\n')}\n\nCuando hagas el pago, envíame el comprobante por aquí y el equipo lo confirma.${d.CIERRE ? ` ${d.CIERRE}` : ''}` : '', hayDatos = Object.keys(datos).map((k) => NOM[k]);
-  if (hayDatos.length) d.PAGO = paga ? `El cliente pide los datos ${son}: el sistema los escribe justo debajo de tu mensaje. Di solo algo breve como "Claro, aquí te paso los datos ${son}" y contesta lo demás que haya preguntado; no los escribas tú ni digas que los consultas` : `Tienes los datos ${hayDatos.join(' y los ')}. Si va a pagar por ahí y aún no los tiene, pregúntale justo así: ${hayDatos.map((x) => `"¿Te envío los datos ${x}?"`).join(' o ')}. No los escribas tú`;
+  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, quiere = pideDatos(suyo, ultima, charla.slice(0, -1).filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
+  const paga = da.length ? `\n\n${da.map((k) => datos[k]).join('\n\n')}${sin ? `\n\nLos datos ${sin} te los envía el equipo enseguida por aquí.` : ''}\n\nCuando hagas el pago, envíame el comprobante por aquí y el equipo lo confirma.${d.CIERRE ? ` ${d.CIERRE}` : ''}` : '', hayDatos = Object.keys(datos).map((k) => NOM[k]);
+  if (hayDatos.length) d.PAGO = paga ? `El cliente pide los datos ${deQue}: el sistema los escribe justo debajo de tu mensaje. Di solo algo breve como "Claro, aquí te paso los datos ${deQue}" y contesta lo demás que haya preguntado; no los escribas tú ni digas que los consultas` : `Tienes los datos ${hayDatos.join(' y los ')}. Si va a pagar por ahí y aún no los tiene, pregúntale justo así: ${hayDatos.map((x) => `"¿Te envío los datos ${x}?"`).join(' o ')}. No los escribas tú`;
+  if (falta) d.PAGO = `El cliente pide los datos ${falta} y tú no los tienes: dile que el equipo se los envía por aquí enseguida, y pon "persona" en true. No lo consultes`;
   const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si, consulta: nada('string'), ...(ver && { fotos: { type: 'array', items: { type: 'integer' } } }) }); let nota = '', sinFoto = false;
   for (let i = 0; i < 2; i++) {
-    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')) || niegaLo(r) || otraForma(r, ps, pedida(charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t)));
+    const r = await piensa(ia, ORDEN_CLIENTE(d, ps, notas, ahora) + nota, charla, 'respuesta', esquema), malo = reparo(r, ps, d, notas, charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')) || niegaLo(r) || (!r.respuesta.trim() && !paga && !falta && !(YA_PAGO.test(plano(suyo)) && /\bpag|transfer|binance|comprobante|capture/.test(plano(suyo))) && /\?/.test(suyo) ? 'dejaste "respuesta" vacía y el cliente preguntó algo: contéstale' : null) || otraForma(r, ps, pedida(charla.filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t)));
     let van = ver && Array.isArray(r?.fotos) ? elige([...new Set(r.fotos)].map((n) => ps[n - 1]).filter((p) => p?.quedan > 0), QUIERE_VIDEO((pideVer(suyos.at(-1).t) ? suyos.at(-1) : suyos[0]).t)) : [];
     // Las fotos son del producto del que se habla: el que nombra la respuesta o el modelo que escribió el cliente.
     const otras = van.length && ajenas(r, ps, suyos.map((x) => x.t).join(' '));
@@ -315,12 +320,14 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     if (van.length === 1) texto = texto.replace(/\bte las (paso|env[ií]o|mando|muestro|dejo)\b/gi, 'te la $1');
     // Con fotos también se termina en pregunta.
     if (van.length && !texto.includes('?')) texto = `${texto || (van.length > 1 ? 'Aquí te las paso.' : 'Aquí te la paso.')} ${van.length > 1 && !van[0].todas ? '¿Cuál te gusta más?' : '¿Qué te parece?'}`;
+    if (falta) return { texto: texto || `Claro, ya le aviso al equipo para que te envíe los datos ${falta} por aquí.`, persona: true, falta };
     // «Ya hice el pago»: nunca se queda sin respuesta.
     if (!texto && YA_PAGO.test(plano(suyo)) && /\bpag|transfer|binance|comprobante|capture/.test(plano(suyo))) return { texto: `¡Muchas gracias! Le aviso al equipo para que lo confirme.${/comprobante|captur/.test(plano(suyo)) ? '' : ' ¿Me envías el comprobante por aquí, por favor?'}`, persona: true };
-    if (paga) return { texto: `${texto || `Claro, aquí te paso los datos ${son}.`}${paga}`, persona: true, ...(consulta && { consulta }), ...(van.length && { fotos: van }) };
+    if (paga) return { texto: `${texto || `Claro, aquí te paso los datos ${deQue}.`}${paga}`, persona: true, ...(consulta && { consulta }), ...(van.length && { fotos: van }) };
     return { texto, persona: r.persona === true, ...(consulta && { consulta }), ...(van.length && { fotos: van }) };
   }
-  if (paga) return { texto: `Claro, aquí te paso los datos ${son}.${paga}`, persona: true };
+  if (falta) return { texto: `Claro, ya le aviso al equipo para que te envíe los datos ${falta} por aquí.`, persona: true, falta };
+  if (paga) return { texto: `Claro, aquí te paso los datos ${deQue}.${paga}`, persona: true };
   if (sinFoto && ver) return { texto: '¡Claro! ¿De cuál producto te gustaría ver fotos?', persona: false };
   return { texto: 'Déjame confirmarlo y te escribo por aquí.', persona: true, ...(suyos.length && { consulta: suyos.at(-1).t.slice(0, 300) }) };
 }
@@ -429,7 +436,7 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
   // La IA a veces escribe «null» como texto, o reconoce la venta sin decir de qué: entonces se le pregunta otra vez.
   const lee = async () => { const x = await entiende(ia, n, charla); for (const k in x) if (typeof x[k] === 'string' && /^\s*(null|ninguna?)?\s*$/i.test(x[k])) x[k] = null; return x; };
   let o = await lee(); if (o.accion === 'vender' && !o.pregunta && !o.productos.length) o = await lee();
-  const pide = /^\s*(?:aprende|apr[eé]ndete|recuerda|ap[uú]ntate)\b(?:\s+que\b)?[\s:,.-]*/i.exec(dicho);
+  const pide = /^[\s>«»\"“”*]*(?:aprende|apr[eé]ndete|recuerda|ap[uú]ntate)\b(?:\s+que\b)?[\s:,.-]*/i.exec(dicho);
   if (pide && !['precio', 'nota', 'olvidar'].includes(o.accion)) { o.accion = 'nota'; o.nota = null; }
   if (o.accion === 'olvidar') return o.numero ? olvida(o.numero) : { texto: `${aprendido(saber.notas)}${pendiente}`, propuesta };
   // Con preguntas de clientes abiertas, un mensaje suelto puede ser la respuesta: se confirma antes de enviarla.
@@ -460,7 +467,7 @@ export async function atiendeDueno(ia, usa, charla, propuesta, saber) {
     const sirve = !pide && o.nota?.trim() && niega(o.nota) === niega(suya) && (o.nota.match(/\d+/g) || []).every((x) => oidos.has(x)), t = (sirve ? o.nota.trim() : suya).replace(/\s+/g, ' ').slice(0, 400);
     if (!t) return { texto: `¿Qué quieres que aprenda? Por ejemplo: «Aprende: los domingos no hacemos entregas».${pendiente}`, propuesta };
     const r = await saber.cambia({ nota: t }); if (r.lleno) return { texto: `Ya tengo ${r.notas.length} cosas aprendidas, que es el máximo. Escribe «lo aprendido» y quita alguna.${pendiente}`, propuesta };
-    const bi = binance([t]), pm = pagoMovil([t]) || bi; if (pm) return { texto: pm.texto ? `Aprendido (n.º ${r.numero}). Revisa que esté bien, así se los envío a los clientes cuando los pidan:\n\n${pm.texto}\n\nSi hay algo mal: «olvida ${r.numero}» y escríbemelos otra vez.${pendiente}` : `Guardé la nota (n.º ${r.numero}), pero no entendí bien los datos y no se los enviaré a nadie. Bórrala con «olvida ${r.numero}» y escríbelos así:\n\n${bi ? 'Aprende: Binance, correo nombre@gmail.com, alias Nombre' : 'Aprende: pago móvil, teléfono 04120000000, cédula 12345678, banco 0102'}${pendiente}`, propuesta, ensenado: true };
+    const bi = binance([t]), pms = [pagoMovil([t]), bi].filter(Boolean), pm = pms.length && { texto: pms.every((x) => x.texto) && pms.map((x) => x.texto).join('\n\n') }; if (pm) return { texto: pm.texto ? `Aprendido (n.º ${r.numero}). Revisa que esté bien, así se los envío a los clientes cuando los pidan:\n\n${pm.texto}\n\nSi hay algo mal: «olvida ${r.numero}» y escríbemelos otra vez.${pendiente}` : `Guardé la nota (n.º ${r.numero}), pero no entendí bien los datos y no se los enviaré a nadie. Bórrala con «olvida ${r.numero}» y escríbelos así:\n\n${bi ? 'Aprende: Binance, correo nombre@gmail.com, alias Nombre' : 'Aprende: pago móvil, teléfono 04120000000, cédula 12345678, banco 0102'}${pendiente}`, propuesta, ensenado: true };
     return { texto: `Aprendido (n.º ${r.numero}): «${t}».\n\nCompruébalo con /cliente. Si no quedó bien: «olvida ${r.numero}».${pendiente}`, propuesta, ensenado: true };
   }
   if (o.accion === 'vender' || o.accion === 'anular') {

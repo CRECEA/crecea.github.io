@@ -276,7 +276,7 @@ export class Chat {
   // Contesta como a un cliente, sin enviarle nada a nadie más.
   async ensaya(texto) {
     const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
-    await this.s.put('ensayo', [...ens, { de: 'tienda', t: anotadas(a.fotos, a.texto || '(no contesto)'), ts: Date.now() }].slice(-16)); return { fotos: a.fotos, texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.consulta ? `\n\n(Aquí les preguntaría a ustedes: «${a.consulta}»)` : a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}` };
+    await this.s.put('ensayo', [...ens, { de: 'tienda', t: anotadas(a.fotos, a.texto || '(no contesto)'), ts: Date.now() }].slice(-16)); return { fotos: a.fotos, texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.consulta ? `\n\n(Aquí les preguntaría a ustedes: «${a.consulta}»)` : a.falta ? `\n\n(No tengo guardados los datos ${a.falta}. Escribe /admin y enséñamelos: «${/Binance/.test(a.falta) ? 'Aprende: Binance, correo…, alias…' : 'Aprende: pago móvil, teléfono…, cédula…, banco…'}».)` : a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}` };
   }
   async alDueno(conv, pend) {
     const modo = (await this.s.get('modo')) || 0, cliente = pend[0].ts - modo < TIEMPOS.modo; if (!(await this.s.get('salida'))) pend = await this.oye(conv, cliente ? pend : pend.slice(0, 1));
@@ -298,6 +298,7 @@ export class Chat {
       } else if (pasa) { await this.s.delete(['modo', 'ensayo']); r = { texto: `${cliente ? 'Modo administrador: ya puedes anotar ventas, ver el inventario y enseñarme.' : 'Ya estás en modo administrador.'}`, conserva: !cliente, cierra: cliente }; }
       else if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', conserva: true }; }
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
+      else if (cliente && /^[\s>«»"“”*]*(?:aprende|apr[eé]ndete)\s*[:,]/i.test(texto)) r = { texto: 'Eso no lo guardé: estás en modo cliente y aquí no aprendo nada.\n\nEscribe /admin y mándamelo otra vez.', cierra: true };
       else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { ...t, cierra: true }; }
       else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
       else if ((r = await deEstudio((d) => obj(this.env.TIENDA, 'estudio')('estudio', d), (d) => obj(this.env.TIENDA, 'tienda')('saber', d), { conv: conv.id, cuenta: conv.cuenta, clave: p.id }, texto, orden))) { /* Hablaba de los chats pasados o de sus propuestas. */ }

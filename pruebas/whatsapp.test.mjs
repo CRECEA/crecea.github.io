@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, binance, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -511,4 +511,16 @@ test('envía los datos de Binance exactos y no los confunde con los del pago mó
   await enciende(); assert.match(await dile('Aprende: Binance, correo ana.x1998@correo.com, alias Anax', { accion: 'nota' }), /^Aprendido[^]*Correo: ana\.x1998@correo\.com\nAlias: Anax\n/); await dile('Aprende: pago móvil 04121112233 12345678 0102', { accion: 'nota' });
   let ve = ''; ia = async (o) => { ve = o.messages[0].content; return bien('Claro, aquí te los paso.'); }; await manda(msj('c', 'me pasas los datos de binance?')); await pasa(6e4);
   const r = enviados.filter((x) => x[0] === 'c').at(-1)[1]; assert.ok(r.includes(`\n\n${B}\n\nCuando hagas el pago`), r); assert.doesNotMatch(r, /0412/); assert.doesNotMatch(ve, /ana\.x1998|Anax|04121112233/);
+});
+test('si faltan los datos de pago lo dice, y avisa si le enseñan algo en modo cliente', async () => {
+  const q = 'vale, ya puedes enviarme los datos del pago movil porfavor?', nada = async () => bien('', { persona: true }); await enciende();
+  ia = nada; await manda(msj('c', q)); await pasa(6e4); assert.equal(enviados.filter((x) => x[0] === 'c').at(-1)[1], 'Claro, ya le aviso al equipo para que te envíe los datos del pago móvil por aquí.');
+  await dile('/cliente'); ia = nada; await manda(msj('yo', q)); await pasa(6e4); assert.match(enviados.at(-1)[1], /No tengo guardados los datos del pago móvil\. Escribe \/admin/);
+  await dile('Aprende: pago móvil 04121112233 12345678 0102'); await pasa(6e4); assert.match(enviados.at(-1)[1], /^Eso no lo guardé: estás en modo cliente/); await dile('/admin');
+  assert.match(await dile('> Aprende: Binance, correo ana.x1998@correo.com, alias Anax\nAprende: pago móvil 04121112233 12345678 0102', { accion: 'nota' }), /Teléfono: 04121112233\nCédula: 12345678\n\nDatos de Binance:\nCorreo: ana\.x1998@correo\.com\nAlias: Anax\n/);
+  ia = nada; await manda(msj('e', q)); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'e').at(-1)[1], /^Claro, aquí te paso los datos del pago móvil\.\n\nDatos del pago móvil:[^]*Cédula: 12345678\n/);
+  const X = 'pago móvil 04121112233 0102, Binance ID 87654321'; assert.equal(pagoMovil([X]).texto, null); assert.equal(binance([X]).texto, 'Datos de Binance:\nID: 87654321'); assert.match(pagoMovil(['Binance ID 87654321, pago móvil 04121112233 12345678 0102']).texto, /Cédula: 12345678$/);
+  const solo = await atiende({ run: async () => ({ choices: [{ message: { content: JSON.stringify(bien('Claro, aquí te los paso.')) } }] }) }, { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x' }, [], [{ de: 'cliente', t: 'pásame los datos de pago móvil y binance' }], ['Binance a@b.com']); assert.match(solo.texto, /Correo: a@b\.com\n\nLos datos del pago móvil te los envía el equipo/);
+  // Una pregunta nunca se queda sin respuesta.
+  let k = 0; ia = async () => (k++ ? bien('Sí, claro. ¿Cuál buscas?') : bien('', { persona: true })); await manda(msj('f', 'ya está disponible el reloj?')); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'f').at(-1)[1], /Sí, claro/);
 });
