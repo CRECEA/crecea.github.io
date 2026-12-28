@@ -264,16 +264,24 @@ export function pidePago(t, ultima = '') {
 }
 // Qué datos quiere: los del método que nombra o, si no nombra ninguno, el último del que se habló. Sin saberlo, el pago móvil, que es el de siempre.
 const BIN = /\bbinance(?: ?pay)?\b/gi, comoMovil = (t) => t.replace(BIN, 'pago móvil');
-export function pideDatos(t, ultima = '', antes = '') {
+const DE_PAGAR = /\b(?:hola|buen[oa]s?|dias|tardes|noches|ah|ok|okey|vale|si|y|a|o|pero|el|la|los|las|de|del|me|nos|en|por|porfa(?:vor)?|gracias|puedes|das?|dame|quiero|necesito|que|cuanto|precio|tengo|datos|montos?|total|pagos?|movil|pm|binance|pay|bs|bolivares|pagar(?:te|les)?|transferir(?:te)?|(?:pas|mand|envi|regal|repit|repet|reenvi)\w*|otra vez|de nuevo|nuevo|nuevamente|numero|cuenta|cedula|banco|telefono|correo|alias|tu|su|te|para|con|es|seria|era|cual|bueno|bien|perfecto|listo|dale|claro|entonces|ya|puede|favor|lind[oa]s?|muy|esperando|estoy|aun|todavia|faltan?|falto|faltaron|tambien)\b/g;
+// Hablando ya de pagar, «¿y los datos?», «pásamelos otra vez» o «¿cuál era la cédula?» son los del pago. Los del reloj, los del envío o los suyos, no.
+const DE_OTRO = /\bdatos (?:moviles|tecnicos|(?:del?|sobre|para) (?:el |la |los |las |un |una )?(?!pag|transfer|banc|deposit|cuenta|binance|compra))|\bque datos\b.*\b(?:necesit\w+|quier\w+|pid\w+|te|les|hac\w+)\b|\b(?:mis|us[ae]n?|consum\w+|gasta|plan de|sin) (?:los )?datos\b/g;
+const LOS = /\b(?:pasa|manda|envia|repite|reenvia)(?:me|nos)?los\b|\bme los (?:pasas?|mandas?|envias?|repites?|puedes)\b/, OTRA_VEZ = /\bdatos\b|\b(?:cual (?:es|era)|dame|me das|repiteme|y|a que|a cual) (?:el |la |tu |su )*(?:numero|cedula|rif|banco|telefono|correo|alias)\b(?! (?:del?|para) (?!(?:el |la )?(?:pag|cuenta|banco|transfer|binance)))/;
+const sinNegar = (t) => t.replace(/\b(?:no|sin|ni)\s+(?:(?:por|los?|el|la|de|del|datos|uso|tengo|manejo|con|quiero|puedo|pagar)\s+)*(?:binance|pago\s*m[oó]vil|pm)\b/gi, ' ');
+const pagoEnCurso = (t) => /\bdatos (?:del pago ?movil|de binance)\b|\bpago ?movil\b|\bbinance\b|\btransfer|\bmonto\b/.test(plano(t));
+export function pideDatos(t, ultima = '', antes = '', pagando = false) {
   // «Los de Binance, no los del pago móvil»: lo que descarta no cuenta.
-  t = t.replace(/\bno\s+(?:(?:por|los?|el|la|de|del|datos|uso|tengo|manejo|con)\s+)*(?:binance|pago\s*m[oó]vil|pm)\b/gi, ' ');
+  t = sinNegar(t); antes = sinNegar(antes);
   const b = /\bbinance\b/i.test(t), m = /\bpago ?movil\b|\bpm\b/.test(plano(t));
   if (b || m) return !pidePago(comoMovil(t), comoMovil(ultima)) ? [] : [...(m ? ['movil'] : []), ...(b ? ['binance'] : [])];
-  if (!pidePago(t, comoMovil(ultima))) return []; const u = [...plano(`${antes} ${ultima}`).matchAll(/\bbinance\b|\bpago ?movil\b/g)].at(-1)?.[0];
+  const x = plano(t).replace(DE_OTRO, ' '), nada = /\bno (?:me |nos )?(?:los )?(?:mand|pas[ea]|envi|des\b|necesit)|\bte (?:paso|mando|envio|doy)\b|\bya (?:los )?tengo\b(?! (?:el |lo del )?(?:monto|total|precio))/.test(x) || YA_PAGO.test(x) || /\b(?:zinli|zelle|paypal|efectivo)\b/.test(x);
+  const otra = !nada && ((pagando && (OTRA_VEZ.test(x) || (LOS.test(x) && pagoEnCurso(ultima) && !/\b(?:foto|video|imagen)/.test(plano(ultima))))) || (/\bdatos\b/.test(x) && /\bmontos?\b|\btotal\b/.test(x)));
+  if (!otra && !pidePago(t, comoMovil(ultima))) return []; const u = [...plano(`${antes} ${ultima}`).matchAll(/\bbinance\b|\bpago ?movil\b/g)].at(-1)?.[0];
   return [u === 'binance' || /\b(?:correo|email|alias|id)\b/i.test(t) ? 'binance' : 'movil'];
 }
 // De qué producto se viene hablando, si es uno solo: el último que nombró cualquiera de los dos. Así no se le pregunta otra vez cuál.
-const GENERICAS = /^(?:reloj|inteligent|smartwatch|audifono|lampara|mini|humidificador|humificador|consola)$/, CAMBIA = /\b(?:otr[oa]s?|cual(?:es)?|modelos?|mejor|cambi\w+|catalogo|ambos|los dos|las dos|ninguno)\b/;
+const GENERICAS = /^(?:reloj|inteligent|smartwatch|audifono|lampara|mini|humidificador|humificador|consola)$/, CAMBIA = /\b(?:otr[oa]s?(?! vez)|cual(?:es)?(?! (?:es|era|seria|son) (?:el|la|los|tu|su)s? (?:monto|total|precio|numero|pago|banco|cedula|cuenta|telefono|correo|datos))|modelos?|mejor|cambi\w+|catalogo|ambos|los dos|las dos|ninguno)\b/;
 const tratan = (ps, t) => {
   const ks = claves(t), xs = ps.map((p) => { const suyas = [...claves(p.nombre)], solas = suyas.filter((w) => !GENERICAS.test(w)); return { p, ws: solas.length ? [...solas, ...suyas.filter((w) => w === 'mini')] : suyas }; }).filter((x) => x.ws.length && x.ws.every((w) => ks.has(w)) && (!siglas(x.p.nombre).length || porModelo(x.p.nombre, t)));
   return xs.filter((x) => !xs.some((y) => y.ws.length > x.ws.length && x.ws.every((w) => y.ws.includes(w)))).map((x) => x.p);
@@ -334,6 +342,7 @@ const sobra = (t, ultima) => { const x = plano(t).replace(/[^\p{L}\p{N}\s]/gu, '
 // El monto de lo que va a pagar. Lo escribe el código: un monto equivocado es dinero mal cobrado.
 const PIDE_MONTO = /\bmontos?\b|\btotal\b|\bcuanto (?:es|seria|son|serian|debo|sale|queda|quedaria|te (?:pago|debo|transfiero|deposito)|pago|transfiero|deposito|tengo que|hay que)\b|\bcuanto\b.*\b(?:bs|bolivares)\b|\b(?:precio|valor|costo)\b|\ben (?:bs|bolivares)\b/;
 const SUMA = /\b(?:tambien|ademas|agreg\w+|anad\w+|sum[ae]\w*|incluy\w+|aparte|junto con|(?:y|mas) (?:un[oa]?|dos|tres|cuatro|cinco|\d+))\b/, ELIGE = /\b(?:quiero|prefiero|llevo|dame|mejor|seria|que sea)\b.*armada/;
+const pideMonto = (t) => PIDE_MONTO.test(plano(t).replace(/\b(?:tengo|vi|se|recibi) (?:el |lo del )?(?:monto|total|precio)\b/g, ' '));
 const YA_NO = /\b(?:ya no|no (?:lo |la |los |las )?(?:quiero|busco|me gust\w+|me interes\w+))\b/, CUANTOS = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6 };
 const trozosDe = (x) => plano(x.t).split(/[.,;!?\n]+/).map((t) => t.trim()).filter(Boolean), porN = (v, n) => { const c = +v.replace(/\D/g, '') * (/,\d\d$/.test(v) ? 1 : 100) * n; return /^Bs/.test(v) ? enBolivares(c) : usd(c).replace(/,00$/, ''); };
 // Qué lleva y cuántos: { van, n }. De una lámpara, desarmada y armada si no dijo cómo. Null si no está claro.
@@ -409,9 +418,10 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   if (fun) d.FUNCIONES = `${fun.lista}${fun.extra ? `\n\n${fun.extra}` : ''}`;
   // Si solo pregunta qué hace el reloj, la lista sale directa, sin gastar IA. Si ya se le envió, contesta ella.
   if (fun?.solo && fun.hay && !ver && antes?.de !== 'cliente' && !charla.some((x) => x.de === 'tienda' && x.t.includes(FUNCIONES.todas[0]))) return { texto: `${hola}${fun.uno ? `Estas son las funciones del ${vistoso(fun.uno).replace(/^Reloj/, 'reloj')}` : 'Estas son las funciones de nuestros relojes inteligentes'}:\n\n${fun.lista}\n\n${fun.extra ? `${fun.extra} ` : ''}${fun.uno ? '¿Te gustaría llevarlo?' : '¿Qué modelo te interesa?'}`, persona: false };
-  // Ya tiene los datos y pide el monto, o dice si la lámpara la quiere armada: sale directo.
+  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, junto = charla.slice(charla.findLastIndex((x) => x.de === 'tienda') + 1).map((x) => x.t).join('. '), previas = charla.slice(0, -1).slice(-8), quiere = pideDatos(junto, ultima, previas.map((x) => (x.de === 'cliente' ? x.t : (x.t.match(/Datos (?:del pago móvil|de Binance):/g) || []).join(' '))).join(' '), pagoEnCurso(previas.slice(-4).map((x) => x.t).join(' '))), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
+  // Ya tiene los datos y pide solo el monto, o dice si la lámpara la quiere armada: sale directo.
   const pagando = /Datos (?:del pago móvil|de Binance):|Monto a pagar:/.test(ultima), llevan = lleva(todos, charla), PREFIERE = '¿La prefieres desarmada o ya armada?';
-  if (pagando && !ver && llevan && antes?.de !== 'cliente' && !YA_PAGO.test(plano(suyo)) && suyo.length < 60 && (PIDE_MONTO.test(plano(suyo)) || (ultima.includes(PREFIERE) && /armada/.test(plano(suyo)))) && !/delivery|envio|garantia|horario/.test(plano(suyo))) {
+  if (pagando && !quiere.length && !ver && llevan && antes?.de !== 'cliente' && !YA_PAGO.test(plano(suyo)) && suyo.length < 60 && (pideMonto(suyo) || (ultima.includes(PREFIERE) && /armada/.test(plano(suyo)))) && !/delivery|envio|garantia|horario/.test(plano(suyo))) {
     const s = suyo.replace(/\b(?:no|sin|ni)\s+(?:[\p{L}]+\s+){0,3}(?:binance|divisas|d[oó]lares|bs|bol[ií]vares|pago\s*m[oó]vil)\b/giu, ' '), en = [...(PIDE_BS.test(s) ? ['movil'] : []), ...(PIDE_DIVISAS.test(s) || /\bbinance\b/i.test(s) ? ['binance'] : [])];
     const dicho = en.length ? en : [...(/Datos del pago móvil:|: Bs /.test(ultima) ? ['movil'] : []), ...(/Datos de Binance:| en divisas/.test(ultima) ? ['binance'] : [])], m = dicho.length && monto(llevan, dicho, charla);
     if (m) return { texto: `${m}\n\n${llevan.van.length > 1 ? PREFIERE : 'Cuando hagas el pago, envíame el comprobante por aquí, por favor. ¿Te puedo ayudar con algo más?'}`, persona: false };
@@ -424,13 +434,14 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     d.NOMBRA += `. Hay ${fam.van.length} disponibles con ese nombre y no dijo cuál: contesta lo que pregunta y, si depende del modelo o quiere el precio, dile cuántos hay, ponlos todos en lista con su {precio N} y pregúntale en cuál está interesado`;
   }
   // Con los datos van las dos cosas: los avisa a ustedes y le pide el comprobante.
-  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, junto = charla.slice(charla.findLastIndex((x) => x.de === 'tienda') + 1).map((x) => x.t).join('. '), quiere = pideDatos(junto, ultima, charla.slice(0, -1).filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
   // Pide los datos y también cuánto es: van las dos cosas.
-  const pideM = da.length > 0 && PIDE_MONTO.test(plano(junto)), elMonto = pideM && llevan ? monto(llevan, da, charla) : null, cierre = elMonto && llevan.van.length > 1 ? PREFIERE : d.CIERRE;
+  const pideM = da.length > 0 && pideMonto(junto), elMonto = pideM && llevan ? monto(llevan, da, charla) : null, cierre = elMonto && llevan.van.length > 1 ? PREFIERE : d.CIERRE;
   const paga = da.length ? `\n\n${da.map((k) => datos[k]).join('\n\n')}${elMonto ? `\n\n${elMonto}` : ''}${sin ? `\n\nLos datos ${sin} te los envía el equipo enseguida por aquí.` : ''}\n\nCuando hagas el pago, envíame el comprobante por aquí y el equipo lo confirma.${cierre ? ` ${cierre}` : ''}` : '', hayDatos = Object.keys(datos).map((k) => NOM[k]);
   if (hayDatos.length) d.PAGO = paga ? `El cliente pide los datos ${deQue}: el sistema los escribe justo debajo de tu mensaje. Di solo algo breve como "Claro, aquí te paso los datos ${deQue}" y contesta lo demás que haya preguntado; no los escribas tú ni digas que los consultas${elMonto ? '. El sistema también escribe el monto: no digas ningún monto ni precio, ni que lo consultas' : pideM ? '. También pide el monto: dile el precio de lo que lleva con {bolivares N}, o {divisas N} si paga por Binance; si no se sabe qué producto lleva, no lo consultes' : ''}` : `Tienes los datos ${hayDatos.join(' y los ')}. Si va a pagar por ahí y aún no los tiene, pregúntale justo así: ${hayDatos.map((x) => `"¿Te envío los datos ${x}?"`).join(' o ')}. No los escribas tú`;
   // No se pudo sacar el monto: si no se sabe qué lleva, se le pregunta; si falta la tasa, lo dice el equipo.
   const sinMonto = (dicho) => (!pideM || elMonto || dicho ? paga : llevan ? paga.replace('\n\nCuando hagas', '\n\nEl monto te lo confirma el equipo enseguida por aquí.\n\nCuando hagas') : `${d.CIERRE ? paga.replace(` ${d.CIERRE}`, '') : paga} ¿Qué producto vas a llevar y cuántos? Así te digo el monto.`);
+  // Si solo pide eso, sale directo, sin IA.
+  if (paga && !ver && !plano(junto).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(DE_PAGAR, ' ').trim()) return { texto: `${hola}Claro, aquí te paso los datos ${deQue}.${sinMonto(0)}`, persona: true };
   const elige1 = elegido(ps, charla);
   if (elige1) d.NOMBRA = `${d.NOMBRA ? `${d.NOMBRA}. ` : ''}Se viene hablando de ${elige1.nombre} (número ${num(elige1)}): si quiere comprarlo, ya lo eligió; no le preguntes qué modelo es, qué producto lleva ni cuál quiere. Si pregunta por el delivery, solo te falta la zona: "Claro, ¿para qué zona sería?". Si ya dijo que sí lo quiere, no le preguntes otra vez si le gustaría llevarlo: pregunta cómo prefiere pagar o si es para regalo`;
   if (falta) d.PAGO = `El cliente pide los datos ${falta} y tú no los tienes: dile que el equipo se los envía por aquí enseguida, y pon "persona" en true. No lo consultes`;

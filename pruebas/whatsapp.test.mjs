@@ -595,7 +595,7 @@ test('si faltan los datos de pago lo dice, y avisa si le enseñan algo en modo c
   await dile('/cliente'); ia = nada; await manda(msj('yo', q)); await pasa(6e4); assert.match(enviados.at(-1)[1], /No tengo guardados los datos del pago móvil\. Escribe \/admin/);
   await dile('Aprende: pago móvil 04121112233 12345678 0102'); await pasa(6e4); assert.match(enviados.at(-1)[1], /^Eso no lo guardé: estás en modo cliente/); await dile('/admin');
   assert.match(await dile('> Aprende: Binance, correo ana.x1998@correo.com, alias Anax\nAprende: pago móvil 04121112233 12345678 0102', { accion: 'nota' }), /Teléfono: 04121112233\nCédula: 12345678\n\nDatos de Binance:\nCorreo: ana\.x1998@correo\.com\nAlias: Anax\n/);
-  ia = nada; await manda(msj('e', q)); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'e').at(-1)[1], /^Claro, aquí te paso los datos del pago móvil\.\n\nDatos del pago móvil:[^]*Cédula: 12345678\n/);
+  ia = nada; await manda(msj('e', q)); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'e').at(-1)[1], /^¡Hola, [^!]*! Claro, aquí te paso los datos del pago móvil\.\n\nDatos del pago móvil:[^]*Cédula: 12345678\n/);
   const X = 'pago móvil 04121112233 0102, Binance ID 87654321'; assert.equal(pagoMovil([X]).texto, null); assert.equal(binance([X]).texto, 'Datos de Binance:\nID: 87654321'); assert.match(pagoMovil(['Binance ID 87654321, pago móvil 04121112233 12345678 0102']).texto, /Cédula: 12345678$/);
   const solo = await atiende({ run: async () => ({ choices: [{ message: { content: JSON.stringify(bien('Claro, aquí te los paso.')) } }] }) }, { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x' }, [], [{ de: 'cliente', t: 'pásame los datos de pago móvil y binance' }], ['Binance a@b.com']); assert.match(solo.texto, /Correo: a@b\.com\n\nLos datos del pago móvil te los envía el equipo/);
   // Una pregunta nunca se queda sin respuesta.
@@ -621,11 +621,23 @@ test('con los datos de pago va el monto, si lo pide', async () => {
   const N = ['pago móvil 04121112233 12345678 0102', 'Binance ana@correo.com'], C = (ts) => ts.map((t, i) => ({ de: (ts.length - i) % 2 ? 'cliente' : 'tienda', t })), d = { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x', CIERRE: '¿Te puedo ayudar con algo más?', TASA: 'Bs 948,97' }; let k = 0;
   const va = async (resp, ch, qs = ps) => { k = 0; return (await atiende({ run: async () => { k++; return { choices: [{ message: { content: JSON.stringify(typeof resp === 'string' ? bien(resp) : resp) } }] }; } }, { ...d }, qs, typeof ch[0] === 'string' ? C(ch) : ch, N)).texto; };
   const foto = 'Claro, aquí te la paso. ¿Qué te parece?\n[Fotos enviadas: LÁMPARA CUADRADA DE CUBO]', pago = 'muy lindas, me envías el pago movil porfa? y el monto en bs', cubo = ['tienes lampara de cubo de tulipanes?', 'La de cubo está en $12 BCV. ¿Te gusta?', 'me mandas foto de como quedaria armada porfavor?', foto];
-  const t = await va('Claro, aquí te paso los datos del pago móvil.', [...cubo, pago]);
+  const S0 = ['precio del s88', 'Los audífonos S88 están en $18 BCV. ¿Te gustaría llevarlos?'], t = await va('Claro, aquí te paso los datos del pago móvil.', [...cubo, pago]);
   assert.match(t, /^Claro, aquí te paso los datos del pago móvil\.\n\nDatos del pago móvil:[^]*Cédula: 12345678\n\nMonto a pagar:\n• Lámpara cuadrada de cubo \(desarmada\): Bs 11\.387,60\n• Lámpara cuadrada de cubo armada: Bs 16\.132,43\n\nEs a la tasa BCV de hoy\.\n\nCuando hagas el pago[^¿]*¿La prefieres desarmada o ya armada\?$/i);
   // Dos mensajes seguidos, y una sola pregunta al final.
   assert.match(await va('Claro.', [...C([...cubo, 'me envías el pago movil porfa?']), { de: 'cliente', t: 'y el monto en bs' }]), /Teléfono: 04121112233[^]*Monto a pagar:/);
-  const S = ['precio del s88', 'Los audífonos S88 están en $18 BCV. ¿Te gustaría llevarlos?'];
+  // Los vuelve a pedir, con otras palabras.
+  const M = 'Monto a pagar:\n• Lámpara cuadrada de cubo (desarmada): Bs 11.387,60\n\nEs a la tasa BCV de hoy.\n\n¿La prefieres desarmada o ya armada?', D0 = 'Claro, aquí te paso los datos del pago móvil.\n\nDatos del pago móvil:\nBanco: X\n\n¿Te puedo ayudar con algo más?';
+  for (const y of ['ok pasame el monto y los datos porfa', 'me pasas los datos otra vez y el monto?', 'y los datos y el monto total?']) { const r = await va('x', [...cubo, pago, D0, y]); assert.match(r, /Teléfono: 04121112233[^]*Monto a pagar:\n• [^]*• /, y); assert.equal(k, 0, y); }
+  for (const y of ['y los datos?', 'pásamelos otra vez', 'me los envías de nuevo?', 'cuál era la cédula?', 'y el número?', 'faltan los datos', 'pero los datos porfa']) { const r = await va('Claro.', [...cubo, pago, D0, 'ok pasame el monto', M, y]); assert.match(r, /Teléfono: 04121112233/, y); assert.doesNotMatch(r, /Monto a pagar/, y); }
+  assert.match(await va('x', [...S0, 'pasame los datos de binance', 'Claro.\n\nDatos de Binance:\nCorreo: x', 'ok, cuanto es?', 'Monto a pagar:\n• Audífonos S88: $15 en divisas', 'y los datos?']), /Correo: ana@correo\.com/);
+  assert.match(await va('x', [...S0, 'pasame el pago movil', D0, 'cuál es el monto?']), /^Monto a pagar:\n• Audífonos S88/i);
+  for (const y of ['y los datos del reloj?', 'qué datos necesitas para el envío?', 'ya tengo los datos', 'te paso mis datos', 'ya hice el pago, te mando los datos', 'usa datos móviles?']) assert.doesNotMatch(await va('Claro que sí.', [...cubo, pago, D0, y]), /04121112233/, y);
+  const S = S0, V = [...S0, 'pásame el pago móvil', D0];
+  assert.match(await va('Claro.', [...V, 'voy a pagar por pago móvil, no por Binance', 'Perfecto.', 'y los datos?']), /Teléfono: 0412/);
+  const ya = await va('Claro.', [...V, 'ya tengo el monto, pásame los datos']); assert.match(ya, /Teléfono: 0412/); assert.doesNotMatch(ya, /Monto a pagar/);
+  for (const y of ['y el número de la tienda?', 'y el número del motorizado?']) assert.doesNotMatch(await va('Claro que sí.', [...V, y]), /0412/, y);
+  assert.doesNotMatch(await va('Claro que sí.', [...V, 'tienes videos de los audífonos?', 'Sí, ¿te mando los videos?', 'pásamelos']), /0412/);
+  for (const y of ['pásame los datos y dime si tienen relojes', 'pásame los datos y dime si está disponible']) { assert.match(await va('Sí, claro que hay.', [...V, y]), /^Sí, claro que hay\.[^]*Teléfono: 0412/, y); assert.equal(k, 1, y); }
   assert.match(await va('Claro. Son {bolivares 5}. El monto te lo consulto.', [...S, 'si, pasame el pago movil y el monto']), /^Claro[^\n]*\n\nDatos[^]*Monto a pagar:\n• Audífonos S88: Bs 17\.081,40\n\nEs a la tasa/i);
   assert.match(await va('Claro.', [...S, 'quiero 2, pasame el pago movil y el monto total']), /• 2 × Audífonos S88: Bs 34\.162,80/i);
   const b = await va('Claro.', [...S, 'pasame los datos de binance y dime cuanto es']); assert.match(b, /Correo: ana@correo\.com\n\nMonto a pagar:\n• Audífonos S88: \$15 en divisas\n\nCuando/i); assert.doesNotMatch(b, /Bs/);
