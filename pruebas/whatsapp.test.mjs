@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, atiende, binance, diceDelivery, elegido, enLista, familia, figura, funciones, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, diceDelivery, elegido, enLista, familia, figura, funciones, lleva, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -615,4 +615,35 @@ test('recuerda el modelo elegido y nunca ofrece apartar', async () => {
   for (const t of ['si quiero apartarlo.', 'sí', 'quiero ese']) { assert.equal(await di([bien('', { persona: true }), ok], lista, 'el serie 11 mini', bs, t), ok.respuesta, t); assert.equal(k, 2, t); }
   for (const t of ['muchas gracias', 'ok perfecto', '👍', 'chao']) { assert.equal(await di([bien('')], bs, t), '', t); assert.equal(k, 1, t); }
   for (const t of ['Por ahora no manejamos apartados. ¿Quieres llevarlo ahora?', 'Aparte de eso, ¿buscas algo más?', 'No tenemos sistema de apartado. ¿Lo llevas?', '¿Cuál de los dos métodos de pago prefieres?']) { await di([bien(t)], bs, 'me lo apartas?'); assert.equal(k, 1, t); }
+});
+test('con los datos de pago va el monto, si lo pide', async () => {
+  const P = (nombre, b, v, o = {}) => ({ nombre, quedan: 3, precio: '$12 BCV', bolivares: b, divisas: v, fotos: [], ...o }), ps = [P('LÁMPARA CUADRADA DE CUBO', 'Bs 11.387,60', '$10', { armada: false }), P('LÁMPARA CUADRADA DE CUBO ARMADA', 'Bs 16.132,43', '$15', { armada: true }), P('LÁMPARA DE NUBE', 'Bs 9.000,00', '$9', { armada: false }), P('LÁMPARA DE NUBE ARMADA', 'Bs 14.000,00', '$14', { armada: true }), P('AUDÍFONOS S88', 'Bs 17.081,40', '$15'), P('RELOJ MINI SERIE 11', 'Bs 16.000,00', '$14,50')];
+  const N = ['pago móvil 04121112233 12345678 0102', 'Binance ana@correo.com'], C = (ts) => ts.map((t, i) => ({ de: (ts.length - i) % 2 ? 'cliente' : 'tienda', t })), d = { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x', CIERRE: '¿Te puedo ayudar con algo más?', TASA: 'Bs 948,97' }; let k = 0;
+  const va = async (resp, ch, qs = ps) => { k = 0; return (await atiende({ run: async () => { k++; return { choices: [{ message: { content: JSON.stringify(typeof resp === 'string' ? bien(resp) : resp) } }] }; } }, { ...d }, qs, typeof ch[0] === 'string' ? C(ch) : ch, N)).texto; };
+  const foto = 'Claro, aquí te la paso. ¿Qué te parece?\n[Fotos enviadas: LÁMPARA CUADRADA DE CUBO]', pago = 'muy lindas, me envías el pago movil porfa? y el monto en bs', cubo = ['tienes lampara de cubo de tulipanes?', 'La de cubo está en $12 BCV. ¿Te gusta?', 'me mandas foto de como quedaria armada porfavor?', foto];
+  const t = await va('Claro, aquí te paso los datos del pago móvil.', [...cubo, pago]);
+  assert.match(t, /^Claro, aquí te paso los datos del pago móvil\.\n\nDatos del pago móvil:[^]*Cédula: 12345678\n\nMonto a pagar:\n• Lámpara cuadrada de cubo \(desarmada\): Bs 11\.387,60\n• Lámpara cuadrada de cubo armada: Bs 16\.132,43\n\nEs a la tasa BCV de hoy\.\n\nCuando hagas el pago[^¿]*¿La prefieres desarmada o ya armada\?$/i);
+  // Dos mensajes seguidos, y una sola pregunta al final.
+  assert.match(await va('Claro.', [...C([...cubo, 'me envías el pago movil porfa?']), { de: 'cliente', t: 'y el monto en bs' }]), /Teléfono: 04121112233[^]*Monto a pagar:/);
+  const S = ['precio del s88', 'Los audífonos S88 están en $18 BCV. ¿Te gustaría llevarlos?'];
+  assert.match(await va('Claro. Son {bolivares 5}. El monto te lo consulto.', [...S, 'si, pasame el pago movil y el monto']), /^Claro[^\n]*\n\nDatos[^]*Monto a pagar:\n• Audífonos S88: Bs 17\.081,40\n\nEs a la tasa/i);
+  assert.match(await va('Claro.', [...S, 'quiero 2, pasame el pago movil y el monto total']), /• 2 × Audífonos S88: Bs 34\.162,80/i);
+  const b = await va('Claro.', [...S, 'pasame los datos de binance y dime cuanto es']); assert.match(b, /Correo: ana@correo\.com\n\nMonto a pagar:\n• Audífonos S88: \$15 en divisas\n\nCuando/i); assert.doesNotMatch(b, /Bs/);
+  assert.match(await va('Claro.', ['hola', 'Hola, ¿qué buscas?', 'pasame el pago movil y el monto']), /confirma\. ¿Qué producto vas a llevar y cuántos\? Así te digo el monto\.$/);
+  assert.match(await va('Claro.', [...S, 'pasame el pago movil y el monto en bs'], ps.map((p) => ({ ...p, bolivares: null }))), /El monto te lo confirma el equipo/);
+  assert.doesNotMatch(await va('Claro.', [...S, 'pasame los datos del pago movil']), /Monto/);
+  // Ya con los datos: directo, sin IA.
+  assert.match(await va('x', [...cubo, 'pasame el pago movil', 'Datos del pago móvil:\nBanco: X', 'y el monto?']), /^Monto a pagar:\n• Lámpara cuadrada de cubo \(desarmada\)/i); assert.equal(k, 0);
+  const u = await va('x', [...cubo, pago, t, 'la quiero armada']); assert.match(u, /^Monto a pagar:\n• Lámpara cuadrada de cubo armada: Bs 16\.132,43\n\n/i); assert.doesNotMatch(u, /desarmada/); assert.equal(k, 0);
+  const q = (...x) => { const r = lleva(ps, C(x)); return r && `${r.n} ${r.van.map((p) => p.nombre).join('+')}`; };
+  assert.equal(q('precio del s88', 'Están en $18 BCV.', 'y la de nube?', 'La lámpara de nube está en $9 BCV. ¿Cómo la prefieres?', 'la quiero ya armada'), '1 LÁMPARA DE NUBE ARMADA');
+  assert.equal(q('quiero la de nube', '¿Cómo la prefieres?', 'desarmada, y quiero dos'), '2 LÁMPARA DE NUBE'); assert.equal(q('la de nube', 'Sí hay. ¿Qué te parece?', 'mejor el s88', 'Claro, los S88 están en $18 BCV.', 'ok'), '1 AUDÍFONOS S88');
+  // Los fallos que encontró Codex: correcciones, cambios de opinión y pedidos de varias cosas.
+  const Q = ['Quiero la de cubo', '¿La prefieres desarmada o ya armada?', 'Quiero dos armadas', '¿Cómo prefieres pagar?'], pm = 'Pásame el pago móvil y el monto en Bs';
+  assert.equal(q(...Q, pm), '2 LÁMPARA CUADRADA DE CUBO ARMADA'); for (const y of ['Al final solo una', 'mejor una sola', 'solo quiero una']) assert.equal(q(...Q, `${y}. ${pm}`), '1 LÁMPARA CUADRADA DE CUBO ARMADA', y);
+  assert.equal(q('Quiero la de cubo armada', '¿Cómo prefieres pagar?', 'Al final la quiero desarmada y cuánto sería? Pásame el pago móvil'), '1 LÁMPARA CUADRADA DE CUBO');
+  assert.equal(q('Quiero dos S88', 'Sí, tenemos los S88.', pm), '2 AUDÍFONOS S88');
+  for (const y of ['También una de nube armada', 'y dos s88', 'agrégame la de nube', 'dame una más']) assert.equal(q('Quiero una de cubo armada', 'Sí hay, ¿algo más?', y, 'Claro.', pm), null, y);
+  const enBs = await va('x', ['Quiero los S88, pásame el pago móvil', 'Datos del pago móvil:\nBanco: X', '¿Cuánto es en Bs? No uso Binance']); assert.match(enBs, /S88: Bs 17\.081,40\n/i); assert.doesNotMatch(enBs, /\$/);
+  for (const x of [['la de nube y la de cubo'], ['la de nube', 'Sí hay.', 'mejor otra'], ['la de nube', 'Sí hay.', 'ya no quiero esa'], ['quiero 9 s88'], ['hola']]) assert.equal(q(...x), null, x.at(-1));
 });
