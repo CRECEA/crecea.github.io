@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, atiende, binance, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, elegido, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -479,7 +479,7 @@ test('si hay varios modelos con el mismo nombre, dice cuántos y los muestra tod
   // Repetirlo, decir cuál o preguntar otra cosa lo contesta la IA.
   await va('f0', 'quiero el watch 7'); assert.equal(k, 1);
   for (const t of ['el watch 7 es resistente al agua?', 'qué es el watch 7?', 'el watch 7 es inteligente?']) { await va(`g${t}`, t); assert.equal(k, 1, t); assert.match(ve, /Hay 3 disponibles con ese nombre/); }
-  ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro, tenemos el Watch 7 Max. ¿Te lo aparto?', { productos: [1] }); }; await va('j', 'algo bueno'); await va('j', 'sí, el watch 7'); assert.equal(k, 1); assert.doesNotMatch(ve, /no dijo cuál/);
+  ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro, tenemos el Watch 7 Max. ¿Te gustaría llevarlo?', { productos: [1] }); }; await va('j', 'algo bueno'); await va('j', 'sí, el watch 7'); assert.equal(k, 1); assert.doesNotMatch(ve, /no dijo cuál/);
   for (const t of ['el watch 7 max', 'watch 7 con audifonos', 'el samsung watch 7', 't900']) { await va(`h${t}`, t); assert.equal(k, 1, t); assert.doesNotMatch(ve, /disponibles con ese nombre/, t); }
   const T = [{ nombre: 'T900 PROMAX L', quedan: 1 }, { nombre: 'T900 ULTRA', quedan: 1 }]; assert.equal(familia(T, 'el t900 pro max'), null); assert.equal(familia(T, 'T-900 precio').nombre, 'T900'); assert.equal(familia(T, 'quiero 2 t900').solo, false);
 });
@@ -523,4 +523,19 @@ test('si faltan los datos de pago lo dice, y avisa si le enseñan algo en modo c
   const solo = await atiende({ run: async () => ({ choices: [{ message: { content: JSON.stringify(bien('Claro, aquí te los paso.')) } }] }) }, { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x' }, [], [{ de: 'cliente', t: 'pásame los datos de pago móvil y binance' }], ['Binance a@b.com']); assert.match(solo.texto, /Correo: a@b\.com\n\nLos datos del pago móvil te los envía el equipo/);
   // Una pregunta nunca se queda sin respuesta.
   let k = 0; ia = async () => (k++ ? bien('Sí, claro. ¿Cuál buscas?') : bien('', { persona: true })); await manda(msj('f', 'ya está disponible el reloj?')); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'f').at(-1)[1], /Sí, claro/);
+});
+test('recuerda el modelo elegido y nunca ofrece apartar', async () => {
+  const p = (nombre, quedan = 3) => ({ nombre, quedan, precio: '$17 BCV', fotos: [] }), ps = [p('RELOJ MINI SERIE 11'), p('RELOJ APPLE SERIE 11 AAA'), p('RELOJ APPLE SERIE 11 NIKE'), p('RELOJ WATCH 7 MAX'), p('WATCH 7 CON AUDÍFONOS'), p('AUDÍFONOS S88'), p('RELOJ H11', 0)];
+  const C = (...ts) => ts.map((t, i) => ({ de: (ts.length - i) % 2 ? 'cliente' : 'tienda', t })), quien = (...ts) => elegido(ps, C(...ts))?.nombre;
+  const bs = 'El reloj mini Serie 11 sería Bs 16.132,43 a la tasa BCV de hoy. ¿Te gustaría llevarlo?', lista = 'Contamos con 3 modelos Serie 11 disponibles:\n\n• Reloj mini Serie 11: $17 BCV\n• Reloj Apple Serie 11 AAA: $25 BCV\n• Reloj Apple Serie 11 Nike: $20 BCV\n\nCuéntame, ¿cuál te interesa?';
+  assert.equal(quien(lista, 'dame el precio en bs del serie 11 mini', bs, 'si quiero apartarlo.'), 'RELOJ MINI SERIE 11'); assert.equal(quien(lista, 'dame el precio en bs del serie 11 mini'), 'RELOJ MINI SERIE 11'); assert.equal(quien(bs, 'sí', '¿En qué ciudad estás?', 'barinas'), 'RELOJ MINI SERIE 11');
+  for (const x of [[lista, 'sí'], [bs, 'y el watch 7?'], [bs, 'mejor otro'], [bs, 'cuál es más barato?'], ['Hola, ¿qué buscas?', 'un reloj'], ['', 'el h11'], [bs, 'ya no quiero el S88, quiero otro'], [bs, 'no me gusta']]) assert.equal(quien(...x), undefined, x.at(-1));
+  assert.equal(quien(bs, 'y los s88?'), 'AUDÍFONOS S88');
+  const d = { NOMBRE: 'T', CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com', DATOS: 'x' }; let k = 0, ve = ''; const di = async (rs, ...ts) => { k = 0; return (await atiende({ run: async (m, o) => { ve = o.messages[0].content; return { choices: [{ message: { content: JSON.stringify(rs[Math.min(k++, rs.length - 1)]) } }] }; } }, { ...d }, ps, C(...ts))).texto; };
+  const ok = bien('¡Claro que sí! ¿En qué ciudad te encuentras?');
+  assert.equal(await di([bien('¡Claro que sí! ¿En qué ciudad te encuentras y qué modelo de serie 11 elegiste finalmente?'), ok], lista, 'el serie 11 mini', bs, 'si lo quiero'), ok.respuesta); assert.equal(k, 2); assert.match(ve, /Se viene hablando de RELOJ MINI SERIE 11 \(número 1\)/);
+  for (const t of ['¿Te gustaría que te lo aparte?', '¿Quieres apartarlo?', 'Te lo reservo. ¿Va?', 'Queda apartado. ¿Algo más?', '¿Te reservo uno?', 'Si no puedes venir hoy, te lo reservo hasta mañana. ¿Va?']) { assert.equal(await di([bien(t), ok], 'hola', 'los s88'), ok.respuesta, t); assert.equal(k, 2, t); }
+  for (const t of ['si quiero apartarlo.', 'sí', 'quiero ese']) { assert.equal(await di([bien('', { persona: true }), ok], lista, 'el serie 11 mini', bs, t), ok.respuesta, t); assert.equal(k, 2, t); }
+  for (const t of ['muchas gracias', 'ok perfecto', '👍', 'chao']) { assert.equal(await di([bien('')], bs, t), '', t); assert.equal(k, 1, t); }
+  for (const t of ['Por ahora no manejamos apartados. ¿Quieres llevarlo ahora?', 'Aparte de eso, ¿buscas algo más?', 'No tenemos sistema de apartado. ¿Lo llevas?', '¿Cuál de los dos métodos de pago prefieres?']) { await di([bien(t)], bs, 'me lo apartas?'); assert.equal(k, 1, t); }
 });
