@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, atiende, binance, elegido, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, elegido, enLista, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -475,13 +475,29 @@ test('si hay varios modelos con el mismo nombre, dice cuántos y los muestra tod
   env.PRECIOS = '{"watch 7":28,"watch 7 con audifonos":30,"samsung galaxy watch7":40,"reloj inteligente t900 ultra":15}'; await enciende(); let k = 0, ve = ''; ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro. ¿Cuál te gusta más?'); };
   const va = async (c, t) => { k = 0; await manda(msj(c, t)); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)?.[1]; };
   const lista = 'Contamos con 3 modelos Watch 7 disponibles:\n\n• Reloj Watch 7 Max: $28 BCV\n• Watch 7 con audífonos: $30 BCV\n• Reloj Samsung Galaxy Watch 7 réplica AAA: $40 BCV\n\nCuéntame, ¿cuál te interesa?';
-  for (const [i, t] of ['ah ok y el watch 7?', 'precio del watch7', 'Hola, tienen el Watch 7'].entries()) { const r = await va(`f${i}`, t); assert.match(r, /^¡Hola, buen[oa]s (?:días|tardes|noches)! Contamos/); assert.ok(r.endsWith(lista), r); assert.equal(k, 0); }
+  for (const [i, t] of ['ah ok y el watch 7?', 'precio del watch7', 'Hola, tienen el Watch 7', 'Me das un watch 7 porfavor?'].entries()) { const r = await va(`f${i}`, t); assert.match(r, /^¡Hola, buen[oa]s (?:días|tardes|noches)! Contamos/); assert.ok(r.endsWith(lista), r); assert.equal(k, 0); }
   // Repetirlo, decir cuál o preguntar otra cosa lo contesta la IA.
   await va('f0', 'quiero el watch 7'); assert.equal(k, 1);
   for (const t of ['el watch 7 es resistente al agua?', 'qué es el watch 7?', 'el watch 7 es inteligente?']) { await va(`g${t}`, t); assert.equal(k, 1, t); assert.match(ve, /Hay 3 disponibles con ese nombre/); }
   ia = async (o) => { k++; ve = o.messages[0].content; return bien('Claro, tenemos el Watch 7 Max. ¿Te gustaría llevarlo?', { productos: [1] }); }; await va('j', 'algo bueno'); await va('j', 'sí, el watch 7'); assert.equal(k, 1); assert.doesNotMatch(ve, /no dijo cuál/);
   for (const t of ['el watch 7 max', 'watch 7 con audifonos', 'el samsung watch 7', 't900']) { await va(`h${t}`, t); assert.equal(k, 1, t); assert.doesNotMatch(ve, /disponibles con ese nombre/, t); }
   const T = [{ nombre: 'T900 PROMAX L', quedan: 1 }, { nombre: 'T900 ULTRA', quedan: 1 }]; assert.equal(familia(T, 'el t900 pro max'), null); assert.equal(familia(T, 'T-900 precio').nombre, 'T900'); assert.equal(familia(T, 'quiero 2 t900').solo, false);
+});
+test('varias opciones con precio salen siempre en lista', () => {
+  const ps = ['WATCH 7 MAX', 'WATCH 7 CON AUDÍFONOS', 'RELOJ SAMSUNG GALAXY WATCH 7 RÉPLICA AAA', 'AUDÍFONOS S88', 'LÁMPARA DE NUBE', 'LÁMPARA DE NUBE ARMADA'].map((nombre) => ({ nombre, quedan: 2, ...(/NUBE/.test(nombre) && { armada: /ARMADA/.test(nombre) }) })), va = (t) => enLista(t, ps);
+  const L = '• Reloj Samsung Galaxy Watch 7 réplica AAA: {precio 3}\n• Watch 7 Max: {precio 1}\n• Watch 7 con audífonos: {precio 2}';
+  assert.equal(va('¡Hola, buenos días! Claro que sí, tenemos estos modelos disponibles: el reloj samsung galaxy watch 7 réplica aaa en {precio 3}, el reloj watch 7 max en {precio 1} y el watch 7 con audífonos en {precio 2}. ¿Cuál de ellos te gusta más?'), `¡Hola, buenos días! Claro que sí, tenemos estos modelos disponibles:\n\n${L}\n\n¿Cuál de ellos te gusta más?`);
+  assert.equal(va(`Tenemos estos:\n- El reloj Samsung Galaxy Watch 7 réplica AAA: {precio 3}\n- Watch 7 Max: {precio 1}\n- Watch 7 con audífonos: {precio 2}\n¿Cuál te gusta?`), `Tenemos estos:\n\n${L}\n\n¿Cuál te gusta?`);
+  assert.equal(va('Los audífonos S88 están en {precio 4} y el Watch 7 Max en {precio 1}'), 'Estas son las opciones:\n\n• Audífonos S88: {precio 4}\n• Watch 7 Max: {precio 1}');
+  const dos = '• Watch 7 Max: {precio 1}\n• Audífonos S88: {precio 4}';
+  assert.equal(va('No hay Watch 7, tenemos el Watch 7 Max en {precio 1} y los S88 en {precio 4}.'), `No hay Watch 7, tenemos:\n\n${dos}`);
+  assert.equal(va('El reloj Watch 7 Max en {precio 1} y los S88 en {precio 4}.'), `Estas son las opciones:\n\n${dos}`);
+  assert.equal(va('El Watch 7 Max en {bolivares 1} a la tasa BCV de hoy y los S88 en {bolivares 4}. ¿Cuál quieres?'), `Estas son las opciones:\n\n${dos.replaceAll('precio', 'bolivares')}\n\nEs a la tasa BCV de hoy. ¿Cuál quieres?`);
+  assert.equal(familia(ps, 'me puedes dar el watch 7 a precio de costo?').solo, false); assert.equal(familia(ps, 'me das un watch 7 porfavor?').solo, true);
+  // «Serie 11 disponibles» es el modelo, no cuántos quedan.
+  const D = { CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com' }; assert.equal(reparo({ respuesta: 'Tengo estas opciones del Watch 7 disponibles. ¿Cuál te gusta?', productos: [] }, ps, D), null); assert.match(reparo({ respuesta: 'Hay 7 disponibles.', productos: [] }, ps, D), /cuántas unidades/);
+  // Una sola opción, la misma lámpara armada o no, y lo que dice algo más de alguna, se quedan como están.
+  for (const t of ['Los audífonos S88 están en {precio 4}. ¿Los quieres?', 'Están en {precio 4}, que serían {bolivares 4} a la tasa BCV de hoy.', 'La lámpara de nube viene desarmada en {precio 5} y armada en {precio 6}. ¿Cuál quieres?', 'El Watch 7 Max trae dos correas y está en {precio 1}, y los S88 en {precio 4}.', 'El Watch 7 Max es réplica AAA y cuesta {precio 1} y los S88 cuestan {precio 4}.', 'El Watch 7 Max en {bolivares 1} a la tasa BCV de hoy y los S88 en {divisas 4} en divisas.']) assert.equal(va(t), t);
 });
 test('envía los datos del pago móvil exactos, solo cuando los piden y sin que los escriba la IA', async () => {
   const D = 'Datos del pago móvil:\nBanco: Banco de Venezuela (0102)\nTeléfono: 04121112233\nCédula: 12345678';

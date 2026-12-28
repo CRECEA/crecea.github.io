@@ -37,7 +37,8 @@ Cómo escribes:
 - Como una persona muy amable que atiende la tienda por chat: natural, cálida, atenta y directa. Una a tres frases cortas. Tutea.
 - Trata a todos con cariño y respeto: agradece el interés, di "con gusto" o "claro que sí" cuando venga al caso y ten paciencia aunque pregunten lo mismo o estén molestos. Si hay un problema, primero discúlpate y muestra que quieres ayudar. Amable no es empalagoso: nada de "mi amor" ni halagos.
 ${d.ANOCHE ? '- El cliente escribió anoche, fuera de horario, y le dijimos que le responderíamos. Contesta ya lo que preguntó.\n' : ''}- Saluda solo si es el primer mensaje de la conversación, según la hora. No repitas saludos, ni el nombre de la tienda, ni frases que ya usaste.
-- Sin listas largas, sin títulos, sin negritas, sin palabras vulgares ni jerga. Como mucho un emoji, y no en todos los mensajes.
+- Si das dos o más opciones con su precio, ponlas siempre en lista: una frase corta que termine en dos puntos, cada opción en su propia línea como "• Nombre: {precio N}", y después la pregunta en otra línea. Nunca las pongas seguidas en un párrafo. Un solo producto va en una frase normal.
+- Sin títulos, sin negritas, sin palabras vulgares ni jerga. Como mucho un emoji, y no en todos los mensajes.
 - Contesta justo lo que preguntan y termina siempre con una sola pregunta corta y natural que siga la conversación o ayude a decidir (para quién es, cuál le gusta más, si quiere ver fotos, en qué ciudad está). No repitas una que ya hiciste ni preguntes algo que ya te dijo. Sin pregunta solo si se despide, da las gracias o tiene un reclamo. No suenes a folleto ni a formulario.
 - Escribe los nombres de los productos de forma natural ("los audífonos S88", "el reloj T900 Ultra"): las palabras en minúscula, los modelos como en la lista, y sin su número.
 - Así suena bien: "¡Hola, buenas tardes! Cuéntame, ¿qué andas buscando?", "Sí, claro, los audífonos S88 están en {precio 4}. ¿Son para ti o para regalo?", "Ese por el momento no lo tenemos, pero hay uno muy parecido, el T900 Ultra, en {precio 7}. ¿Te sirve?". Úsalo de guía, no lo copies siempre igual.
@@ -165,7 +166,7 @@ export function reparo(r, ps, d, notas = [], pregunta = '') {
   if (armadaMal(r.respuesta, ps)) return 'confundiste el precio de la lámpara armada con el de la desarmada: escribe «desarmada en {precio N} y armada en {precio M}», donde M es la fila ARMADA de esa misma lámpara';
   if (cruzado(r.respuesta, ps)) return 'cada {precio N} debe ir justo después del nombre completo de ese mismo producto, en la misma frase';
   if (/https?:|www\.|\b[\w-]+\.(?:com|net|org|ve|me|ly|io|app|co|shop|store|info|link|xyz)\b/i.test(t)) return 'hay un enlace que no es de la tienda';
-  if (/\b(?:stock|quedan?|unidades|existencias?|disponibles?)\D{0,12}(?<!\w)\d+\b(?!\s*d[ií]as)|(?<!\w)\d+\s+(?:en stock|unidad|disponible|pieza)/i.test(t)) return 'no se dice cuántas unidades quedan';
+  if (/\b(?:stock|quedan?|unidades|existencias?|disponibles?)\D{0,12}(?<!\w)\d+\b(?!\s*d[ií]as)|(?<!\w)(?<!\b(?:serie|watch|gts)\s)\d+\s+(?:en stock|unidad|disponible|pieza)/i.test(t)) return 'no se dice cuántas unidades quedan';
   if (/\d[\d\s-]{6,}\d/.test(t)) return 'no se dan teléfonos, cuentas ni otros números';
   return null;
 }
@@ -199,15 +200,38 @@ const soloPregunta = (t) => { const x = t.split(/(?<=[.!?\n])\s*/).map((f) => (/
 const DESPIDE = /\b(?:gracias|chao|chau|adios|hasta (?:luego|manana|pronto)|nos vemos|cuidate|bendiciones|feliz (?:dia|tarde|noche)|nada mas|eso es todo)\b/;
 const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al cambio|(?:est[aá]|vale|cuesta|precio del)\s+(?:el\s+)?d[oó]lar\b|d[oó]lar\s+(?:hoy|bcv|oficial)/i, PIDE_DIVISAS = new RegExp(`${OTRO_PRECIO.source}|d[oó]lar|^\\s*(?:y\\s+)?(?:el\\s+)?mayor\\b`, 'i');
 // Varios modelos con el mismo nombre («watch 7»): se cuentan y se muestran todos para que elija.
-const RELLENO = /[^\p{L}\p{N}\s]|\b(?:hola|buen[oa]s?|dias|tardes|noches|ah|ok|okey|vale|y|a|o|el|la|los|las|un|una|unos|de|del|que (?:precio|costo|valor)|me|en|por|favor|porfa|gracias|si|tienes?|tienen|tendras?|hay|quiero|quisiera|busco|necesito|dame|dime|info|informacion|interesa|precios?|costo|vale|valor|cuanto|cuestan?|cuesta|sale|esta|estan|disponibles?|modelos?|reloj(?:es)?(?: inteligentes?)?|smart ?watch(?:es)?)\b/gu;
-const PROPIOS = /\b(?:samsung|galaxy|apple|nike|watch|serie|ultra|max|promax|pro|reloj|audífonos)\b/g, vistoso = (p) => { const t = bonito(p).toLowerCase().replace(/\baaa\b/g, 'AAA').replace(/ l$/, ' L').replace(PROPIOS, (w, i) => (/^(?:reloj|audífonos)$/.test(w) && i ? w : w[0].toUpperCase() + w.slice(1))); return modelos(p).reduce((x, m) => x.replace(new RegExp(`\\b${m}\\b`, 'i'), m), t); };
+const RELLENO = /[^\p{L}\p{N}\s]|\b(?:hola|buen[oa]s?|dias|tardes|noches|ah|ok|okey|vale|y|a|o|el|la|los|las|un|una|unos|de|del|que (?:precio|costo|valor)|me|en|por|favor|porfa(?:vor)?|gracias|si|das?|dan|deme|regalas?|regalame|venden?|puedes?|dar|comprar|tienes?|tienen|tendras?|hay|quiero|quisiera|busco|necesito|dame|dime|info|informacion|interesa|precios?|costo|vale|valor|cuanto|cuestan?|cuesta|sale|esta|estan|disponibles?|modelos?|reloj(?:es)?(?: inteligentes?)?|smart ?watch(?:es)?)\b/gu;
+const PROPIOS = /\b(?:samsung|galaxy|apple|nike|watch|serie|ultra|max|promax|pro|reloj|audífonos)\b/g, vistoso = (p) => { const t = bonito(p).toLowerCase().replace(/\baaa\b/g, 'AAA').replace(/ l$/, ' L').replace(PROPIOS, (w, i) => (/^(?:reloj|audífonos)$/.test(w) && i ? w : w[0].toUpperCase() + w.slice(1))); const v = modelos(p).reduce((x, m) => x.replace(new RegExp(`\\b${m}\\b`, 'i'), m), t); return v[0].toUpperCase() + v.slice(1); };
 export function familia(ps, t) {
   const con = siglas(t).map(([a, b]) => ({ s: `${a}${b}`, van: ps.filter((p) => p.quedan > 0 && porModelo(p.nombre, `${a}${b}`)) })).filter((x) => x.van.length); if (con.length !== 1 || con[0].van.length < 2) return null;
   const { s, van } = con[0], junto = plano(t).replace(/[^\p{L}\p{N}]+/gu, ''), suyas = van.map((p) => [...claves(p.nombre)]);
   // «El watch 7 max» o «el de audífonos» ya dice cuál.
   if (suyas.flat().some((w) => w.length > 2 && !/^(?:reloj|inteligent|smartwatch)$/.test(w) && !suyas.every((x) => x.includes(w)) && !s.startsWith(w) && !w.startsWith(s) && junto.includes(w))) return null;
   const [, a, b] = /^(\D+)(\d+)$/.exec(s), nombre = a.length > 3 ? `${a[0].toUpperCase()}${a.slice(1)} ${b}` : s.toUpperCase();
-  return { nombre, van, solo: !plano(t).replace(new RegExp(`(?<![\\p{L}\\p{N}])${a}[\\s-]*${b}(?!\\d)`, 'gu'), ' ').replace(RELLENO, ' ').trim() };
+  return { nombre, van, solo: !/\b(?:de|al?) costo\b/.test(plano(t)) && !plano(t).replace(new RegExp(`(?<![\\p{L}\\p{N}])${a}[\\s-]*${b}(?!\\d)`, 'gu'), ' ').replace(RELLENO, ' ').trim() };
+}
+// Las opciones con precio van en lista, una por línea, aunque la IA las escriba seguidas. Si la frase dice algo más de alguna, se deja como está para no perderlo.
+const DE_MAS = /\b(?:el|la|los|las|un|una|unos|unas|de|del|y|o|e|con|en|a|por|que|esta|estan|es|son|seria|serian|cuestan?|valen?|salen?|tambien|tenemos|hay|precio|bcv|divisas|reloj(?:es)?|inteligentes?|modelo|cada)\b|[^\p{L}\p{N}]/gu;
+export function enLista(texto, ps) {
+  const limpio = (t, p) => { const ks = new Set(plano(`${p.nombre} ${p.alias || ''}`).split(/[^\p{L}\p{N}]+/u).map(raiz)); return !plano(t).replace(DE_MAS, ' ').split(/\s+/).some((w) => w && !ks.has(raiz(w))); };
+  const vi = /^[ \t]*[•*·-][ \t]+/, ls = texto.split('\n');
+  if (ls.filter((l) => vi.test(l)).length > 1) {
+    const van = ls.map((l) => l.trim()).filter(Boolean).map((l) => { if (!vi.test(l)) return l; const t = l.replace(vi, ''), ms = [...t.matchAll(MARCA)], p = ps[ms[0]?.[2] - 1]; return `• ${ms.length === 1 && p && t.trim().endsWith(ms[0][0]) && limpio(t.replace(MARCA, ' '), p) ? `${vistoso(p)}: ${ms[0][0]}` : t}`; });
+    return van.map((l, i) => (i && !(l.startsWith('• ') && van[i - 1].startsWith('• ')) ? `\n${l}` : l)).join('\n');
+  }
+  const ms = [...texto.matchAll(MARCA)], van = ms.map((m) => ps[m[2] - 1]); if (ms.length < 2 || new Set(van).size !== ms.length || new Set(ms.map((m) => m[1].toLowerCase())).size > 1) return texto;
+  // Armada y desarmada son la misma lámpara: se explican mejor en una frase.
+  if (ms.length === 2 && van.every((p) => p.armada !== undefined) && formas(van[0].nombre)[0] === formas(van[1].nombre)[0]) return texto;
+  const trozos = ms.map((m, i) => texto.slice(i ? ms[i - 1].index + ms[i - 1][0].length : 0, m.index)), fin = texto.slice(ms.at(-1).index + ms.at(-1)[0].length);
+  // La primera opción empieza donde se nombra ese producto; lo de antes es la presentación.
+  const ks = claves(van[0].nombre), corte = [...trozos[0].matchAll(/[.!?:\n]/g)].at(-1)?.index ?? -1, pals = [...trozos[0].matchAll(/[\p{L}\p{N}]+/gu)].filter((m) => m.index > corte), dice = pals.map((m) => raiz(plano(m[0]))), suyas = new Set(dice.filter((w) => ks.has(w))); if (!suyas.size) return texto;
+  // «No hay Watch 7, tenemos el Watch 7 Max»: cuenta la última vez que lo nombra entero.
+  let uno = Math.min(...[...suyas].map((w) => dice.lastIndexOf(w))); while (uno && /^(?:reloj|inteligent|modelo)$/.test(dice[uno - 1])) uno--;
+  let ini = pals[uno].index; if (uno && /^(?:el|la|los|las|un|una|unos|unas)$/i.test(pals[uno - 1][0])) ini = pals[uno - 1].index;
+  const [, cola, resto] = /^((?:\s+(?:en divisas|bcv|cada un[oa]|a la tasa(?: bcv)?(?: de hoy)?))*)\s*(?:$|[.,;]?\s+(?=[¿¡])|[.!]\s*|\n)([^]*)$/i.exec(fin) || []; if (resto === undefined) return texto;
+  if (![trozos[0].slice(ini), ...trozos.slice(1)].every((t, i) => limpio(t.replace(/^\s*(?:cada un[oa]|a la tasa(?: bcv)?(?: de hoy)?)/i, ' '), van[i]))) return texto;
+  const antes = trozos[0].slice(0, ini).trim().replace(/[\s,;:]+$/, ''), sola = !antes || /[.!?]$/.test(antes), tasa = /\btasa\b/i.test(cola + trozos.slice(1).join(' ')); if (NO_HAY.test(antes.split(/[.!?,;]|\spero\s/i).at(-1))) return texto;
+  return `${antes}${sola ? `${antes ? ' ' : ''}Estas son las opciones` : ''}:\n\n${van.map((p, i) => `• ${vistoso(p)}: ${ms[i][0]}`).join('\n')}${tasa ? '\n\nEs a la tasa BCV de hoy.' : ''}${resto.trim() ? `${tasa ? ' ' : '\n\n'}${resto.trim()[0].toUpperCase()}${resto.trim().slice(1)}` : ''}`;
 }
 // Los datos del pago móvil se los enseña el dueño por WhatsApp («Aprende: pago móvil…»), porque este código es público. Los escribe el código, nunca la IA: un número cambiado manda el dinero a otra persona.
 const BANCOS = { '0102': 'Banco de Venezuela', '0105': 'Mercantil', '0108': 'BBVA Provincial', '0114': 'Bancaribe', '0134': 'Banesco', '0172': 'Bancamiga', '0191': 'BNC' };
@@ -295,7 +319,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   if (fam && !porModelo(fam.van[0].nombre, ultima)) {
     // Si solo nombra el modelo, la lista sale directa, sin gastar IA; si pregunta algo más, la escribe ella.
     if (fam.solo && !ver && !pide && !bs && antes?.de !== 'cliente' && fam.van.every((p) => p.precio) && fam.van.length <= 8) return { texto: `${!antes ? `¡Hola, ${saludo()}! ` : d.ANOCHE ? `¡${saludo().replace(/^b/, 'B')}! ` : ''}Contamos con ${fam.van.length} modelos ${fam.nombre} disponibles:\n\n${fam.van.map((p) => `• ${vistoso(p)}: ${p.precio}`).join('\n')}\n\nCuéntame, ¿cuál te interesa?`, persona: false };
-    d.NOMBRA += `. Hay ${fam.van.length} disponibles con ese nombre y no dijo cuál: contesta lo que pregunta y, si depende del modelo o quiere el precio, dile cuántos hay, nómbralos todos con su {precio N} y pregúntale en cuál está interesado`;
+    d.NOMBRA += `. Hay ${fam.van.length} disponibles con ese nombre y no dijo cuál: contesta lo que pregunta y, si depende del modelo o quiere el precio, dile cuántos hay, ponlos todos en lista con su {precio N} y pregúntale en cuál está interesado`;
   }
   // Con los datos van las dos cosas: los avisa a ustedes y le pide el comprobante.
   const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, quiere = pideDatos(suyo, ultima, charla.slice(0, -1).filter((x) => x.de === 'cliente').slice(-3).map((x) => x.t).join(' ')), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
@@ -325,7 +349,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     // El precio del delivery no se consulta sin saber a dónde es ni qué lleva: si lo está preguntando, queda solo la pregunta.
     const pronto = !malo && faltaPara(r, ps); if (pronto) { r.consulta = null; r.respuesta = soloPregunta(r.respuesta); }
     if (malo || otras || sinFoto) { nota = `\n\nTu intento anterior no se pudo enviar porque ${malo || (otras && 'las "fotos" son de un producto distinto del que se habla') || 'dijiste que envías fotos y no hay ninguna que enviar: pon el producto en "fotos" si dice «con fotos»; si no se sabe de cuál, solo pregúntalo; si no tiene, díselo y comparte la web'}. Corrígelo.`; continue; }
-    let texto = r.respuesta.replace(/\[\s*fotos?[^\]]*\]/gi, '').trim();
+    let texto = enLista(r.respuesta.replace(/\[\s*fotos?[^\]]*\]/gi, '').trim(), ps);
     // Si no hay, siempre se ofrece otro o el catálogo, aunque el modelo se olvide. Vale como otro el que va con su precio.
     if (texto && r.no_hay && !texto.includes(d.CATALOGO) && !texto.includes(d.WEB) && !marcas(texto).length) texto += `\n\nTe dejo el catálogo por si quieres ver lo que tenemos: ${d.CATALOGO}`;
     for (const m of new Set(ps.flatMap(modelos))) texto = texto.replace(new RegExp(`(?<![\\w/.])${m}\\b`, 'gi'), m);
