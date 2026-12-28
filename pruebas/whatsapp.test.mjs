@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, atiende, binance, elegido, enLista, familia, funciones, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, diceDelivery, elegido, enLista, familia, funciones, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -397,7 +397,7 @@ test('el precio del delivery se consulta cuando ya se sabe la zona y el producto
   assert.deepEqual(await va('Claro, lo consulto y te aviso, dame un momento. ¿En qué zona te encuentras?', '¿Cuánto cuesta el delivery?'), ['Claro, ¿en qué zona te encuentras?']); assert.equal(k, 1);
   assert.deepEqual(await va('Hacemos delivery en Barinas. Lo consulto, ¿qué producto te gustaría llevar?', '¿Cuánto cuesta el delivery al centro? No ha mencionado el producto.'), ['Hacemos delivery en Barinas. ¿Qué producto te gustaría llevar?']);
   assert.deepEqual(await va('Lo averiguo. ¿Para qué zona sería?', '¿Cuánto cuesta el delivery?'), ['Claro, ¿para qué zona sería?']); for (const q of ['¿En cuánto sale el delivery del T900?', '¿Cuánto sale el delivery para un par de audífonos?', '¿Cuánto cuesta el delivery para unos audífonos?', '¿Cuánto cuesta el delivery por unos audífonos S88?', '¿Cuánto cuesta el delivery para 2 relojes?', '¿Cuánto cuesta el delivery de los audífonos a domicilio?', '¿Cuánto cuesta el delivery para un reloj T900?', '¿Cuánto cuesta el delivery para el reloj T900?']) assert.deepEqual(await va('Lo consulto. ¿Para qué zona sería?', q), ['Claro, ¿para qué zona sería?'], q);
-  assert.deepEqual(await va('Claro, lo consulto y te aviso, dame un momento. ¿Para qué zona sería el envío y qué audífonos te gustarían?', '¿Cuánto cuesta el delivery para unos audífonos?'), ['Claro, ¿para qué zona sería el envío y qué audífonos te gustarían?']);
+  assert.deepEqual(await va('Claro, lo consulto y te aviso, dame un momento. ¿Para qué zona sería el envío y qué audífonos te gustarían?', '¿Cuánto cuesta el delivery para unos audífonos?'), ['Claro, ¿para qué zona sería el delivery y qué audífonos te gustarían?']);
   crecea.buscar_productos = () => ({ productos: [...PS, { id: 'm', nombre: 'AUDIFONOS M10', precio: '$9,00', quedan: 2 }, { id: 'n', nombre: 'NUBE TULIPAN', precio: '$8,00', quedan: 6 }, { id: 'l', nombre: 'LÁMPARA CUADRADAS', precio: '$8,00', quedan: 2 }], tasa_de_hoy: 100 }); env.PRECIOS = '{"audifonos s88":18,"audifonos m10":12,"nube tulipan":12,"lámpara cuadradas":12}';
   assert.deepEqual(await va('Lo consulto y te aviso. ¿Cuáles audífonos te gustarían?', '¿Cuánto cuesta el delivery a Alto Barinas para unos audífonos?'), ['Claro, ¿cuáles audífonos te gustarían?']);
   // Con los datos, o si no es por el precio, se consulta aunque pregunte otra cosa.
@@ -525,6 +525,15 @@ test('con el producto ya elegido, para el delivery solo pregunta la zona', async
   assert.match(await va('Claro, ¿para qué zona sería y qué producto te gustaría llevar?', 'tienen audifonos?', 'Tenemos los audífonos S88. ¿Te gustan?', 'no he elegido todavía, ¿cuánto cuesta el delivery?'), /qué producto/);
   // Sin producto, o con solo el tipo, sí lo pregunta.
   for (const t of ['cuanto es el delivery?', 'cuanto es el delivery de unos audifonos?']) assert.match(await va('Claro, ¿para qué zona sería y qué producto te gustaría llevar?', t), /qué producto/);
+});
+test('si hablan de delivery dice delivery, y envío solo para el nacional', () => {
+  const va = (t, ...ts) => diceDelivery(t, ts.map((x) => ({ de: 'cliente', t: x }))), D = 'me das precio del delivery porfa?';
+  assert.equal(va('Claro, ¿para qué zona sería el envío del reloj con cámara X10 Ultra 3?', D), 'Claro, ¿para qué zona sería el delivery del reloj con cámara X10 Ultra 3?');
+  assert.equal(va('Consulto el costo del envío a domicilio. ¿Para qué zona es?', 'cuanto cobran a domicilio', 'el T900'), 'Consulto el costo del delivery. ¿Para qué zona es?');
+  assert.equal(va('Los envíos dependen de la zona.', D), 'Los deliverys dependen de la zona.');
+  assert.equal(va('¿Prefieres retiro o envío a domicilio?', D), '¿Prefieres retiro o delivery?'); assert.equal(va('El envío cuesta 2 dólares.', D, 'te envío mi ubicación'), 'El delivery cuesta 2 dólares.');
+  // «Te envío» es otra cosa; el nacional, y quien pregunta por envíos, se quedan igual.
+  for (const [t, ...ts] of [['¿Te envío los datos del pago móvil?', D], ['A Caracas es envío nacional. El envío va por MRW.', D], ['El envío a Caracas sale más.', 'tienen delivery a caracas?'], ['El envío va por cobrar.', D, 'y por mrw?'], ['El envío a otro estado va por cobrar.', D], ['El envío va aparte.', D, 'y hacen envios a caracas?'], ['El envío va por Zoom.', 'el envio cuanto es?']]) assert.equal(va(t, ...ts), t);
 });
 test('envía el enlace de lo que piden, y la web completa si es general', async () => {
   const P = (nombre) => ({ nombre, precio: '$18 BCV', quedan: 2 }), ps = [P('RELOJ INTELIGENTE T900 ULTRA'), P('AUDÍFONOS S88'), P('AUDÍFONOS DOBLES Q10'), P('LÁMPARA HEXAGONAL'), P('WATCH 7 CON AUDÍFONOS'), P('CORREAS MINI')], d = { NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: 'x' }; let ve;
