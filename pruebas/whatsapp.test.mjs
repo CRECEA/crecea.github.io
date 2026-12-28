@@ -418,13 +418,13 @@ test('sin cupo de IA no se queda callado y contesta lo pendiente cuando vuelve',
   enviados = []; await manda(msj('yo', 'y los relojes?')); await manda(msj('yo', 'apagar clientes')); await pasa(6e4); assert.match(de('yo').join('|'), /cupo gratis[^]*Clientes apagado/); await enciende();
   // Si WhatsApp falla, se repite solo lo que faltó y no se pierde la pregunta.
   ia = nada; reloj = Date.parse('2027-01-20T12:00:00-04:00'); await enciende(); await manda(msj('w', 'hay lámparas?')); falla = 3; await pasa(20 * 6e4); assert.equal(de('w').length, 1); assert.equal(de('yo').length, 1);
-  await manda(msj('v', 'hay cables?')); falla = 99; await pasa(36e5); falla = 0; assert.equal(de('v').length, 0); ia = async () => bien('Claro, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual([de('v'), de('w').slice(1)], [['Claro, ¿cuál buscas?'], ['Claro, ¿cuál buscas?']]);
+  await manda(msj('v', 'hay cables?')); falla = 99; await pasa(36e5); falla = 0; assert.equal(de('v').length, 0); ia = async () => bien('Claro, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual([de('v'), de('w').slice(1)], [['Claro, ¿cuál buscas?'], ['Claro. Aquí puedes ver las lámparas con fotos: https://t.com/categoria/jardines/\n\n¿Cuál buscas?']]);
   // Si se hizo de noche mientras pensaba, manda el horario de noche.
   env.NOCHE = '22-8'; reloj = Date.parse('2027-01-21T21:59:45-04:00'); await enciende(); ia = async () => { reloj = Date.parse('2027-01-21T22:00:05-04:00'); return nada(); }; await manda(msj('u', 'hola')); await pasa(12e4); assert.equal(de('u').length, 1); assert.match(de('u')[0], /fuera de horario/);
   ia = async () => bien('Buen día, ¿qué buscas?'); await pasa(11 * 36e5); assert.deepEqual(de('u').slice(1), ['Buen día, ¿qué buscas?']);
   // Avisado antes de las 10 p. m., de noche no se repite; y si una persona lo resolvió, lo siguiente que pregunte se avisa otra vez.
   ia = nada; reloj = Date.parse('2027-01-22T21:45:00-04:00'); await enciende(); await manda(msj('t', 'hay relojes?')); await pasa(4 * 36e5); assert.equal(de('t').length, 1); assert.equal(de('yo').length, 1);
-  ia = async () => bien('Sí, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual(de('t').slice(1), ['Sí, ¿cuál buscas?']);
+  ia = async () => bien('Sí, ¿cuál buscas?'); await pasa(8 * 36e5); assert.deepEqual(de('t').slice(1), ['Sí. Aquí puedes ver los relojes con fotos: https://t.com/categoria/smartwatches/\n\n¿Cuál buscas?']);
   ia = nada; reloj = Date.parse('2027-01-23T10:00:00-04:00'); await enciende(); await manda(msj('s', 'hola')); await pasa(6e4); await manda(nuestro('s', 'Ya te atiendo')); await pasa(4 * 36e5); await manda(msj('yo', 'estado')); await manda(msj('s', 'y audífonos?')); await pasa(3 * 6e4); assert.equal(de('yo').filter((x) => /cupo gratis/.test(x)).length, 2);
   // Una nota de voz de noche y sin cupo no se queda reintentando.
   reloj = Date.parse('2027-01-23T23:00:00-04:00'); await enciende(); let veces = 0; const run = env.AI.run, red = globalThis.fetch; globalThis.fetch = async (u, o) => (/media/.test(String(u)) ? new Response(new Uint8Array(70000)) : red(u, o)); env.AI.run = async () => { veces++; return nada(); }; await manda(voz('r')); await pasa(3 * 36e5); env.AI.run = run; globalThis.fetch = red; assert.equal(veces, 1); assert.equal(de('r').length, 1); assert.match(de('r')[0], /fuera de horario/);
@@ -464,9 +464,9 @@ test('la web sale en una tarjeta con el logo y un botón, y si WhatsApp la recha
   const van = []; let codigo = 200; const antes = globalThis.fetch;
   globalThis.fetch = async (u, o) => { if (!u.endsWith('/messages')) return antes(u, o); const b = JSON.parse(o.body); van.push([b, o.headers['idempotency-key']]); const da = codigo; if (da === 500) codigo = 200; return b.interactive && da !== 200 ? new Response('no', { status: da }) : Response.json({}); };
   await enciende(); van.length = 0; env.LOGO = e.LOGO; ia = async () => bien('Míralos en https://t.com. ¿Buscas alguno?');
-  await manda(msj('c', 'relojes?')); await pasa(6e4); assert.equal(van.length, 1); assert.equal(van[0][0].message, undefined); assert.equal(van[0][0].interactive.body.text, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.equal(van[0][0].interactive.header.image.link, e.LOGO);
+  await manda(msj('c', 'tienen web?')); await pasa(6e4); assert.equal(van.length, 1); assert.equal(van[0][0].message, undefined); assert.equal(van[0][0].interactive.body.text, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.equal(van[0][0].interactive.header.image.link, e.LOGO);
   assert.equal((await chats.get('c').storage.get('charla')).at(-1).t, 'Míralos en https://t.com. ¿Buscas alguno?');
-  van.length = 0; codigo = 400; await manda(msj('d', 'relojes?')); await pasa(6e4); assert.equal(van.length, 2); assert.equal(van[1][0].message, 'Míralos en https://t.com. ¿Buscas alguno?'); assert.notEqual(van[0][1], van[1][1]);
+  van.length = 0; codigo = 400; await manda(msj('d', 'relojes?')); await pasa(6e4); assert.equal(van.length, 2); assert.equal(van[0][0].interactive.action.parameters.url, 'https://t.com/categoria/smartwatches/'); assert.equal(van[1][0].message, 'Míralos en https://t.com/categoria/smartwatches/. ¿Buscas alguno?'); assert.notEqual(van[0][1], van[1][1]);
   // Con un fallo pasajero se repite la misma tarjeta, con su misma clave, y no sale también el texto.
   van.length = 0; codigo = 500; await manda(msj('f', 'relojes?')); await pasa(3e5); assert.equal(van.length, 2); assert.ok(van.every((x) => x[0].interactive && x[1] === van[0][1]));
 });
@@ -514,6 +514,29 @@ test('las funciones de los relojes salen en lista', async () => {
   dice('Aquí tienes las funciones, {funciones}.'); const dos = await va('u7', 'precio y funciones del v20 pro y del x10 ultra 3'); assert.match(dos, /funciones:\n\n• Recibe[^]*también tiene asistente[^]*también tiene cámara\./i); assert.match(await va('u8', 'precio y funciones del t900 ultra'), /• Control de música(?:$|\n\n¿)/);
   // Ya enviada, no se repite sola.
   dice('Claro. ¿Te gusta?'); await va('u1', 'y que mas hace?'); assert.equal(k, 1);
+});
+test('con el producto ya elegido, para el delivery solo pregunta la zona', async () => {
+  const P = (nombre) => ({ nombre, precio: '$18 BCV', bolivares: 'Bs 17.086,01', quedan: 2 }), ps = [P('RELOJ CON CÁMARA X10 ULTRA 3'), P('AUDÍFONOS'), P('AUDÍFONOS S88')], d = { NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: 'x' };
+  const va = async (resp, ...ts) => (await atiende({ run: async () => ({ response: bien(resp) }) }, d, ps, ts.map((t, i) => ({ de: i % 2 ? 'tienda' : 'cliente', t })))).texto, x10 = ['vale me das el monto en bs porfa?', 'El reloj con cámara X10 Ultra 3 sería Bs 17.086,01 a la tasa BCV de hoy. ¿Te gustaría llevarlo?', 'si claro, pero del delivery porfa'];
+  assert.equal(await va('Claro, ¿para qué zona sería y qué producto te gustaría llevar?', ...x10), 'Claro, ¿para qué zona sería?');
+  assert.equal(await va('Claro, ¿qué producto te gustaría llevar y para qué zona sería?', ...x10), 'Claro, ¿para qué zona sería?');
+  assert.equal(await va('Claro, ¿para qué zona sería y qué método de pago prefieres?', ...x10), 'Claro, ¿para qué zona sería y qué método de pago prefieres?');
+  for (const t of ['¿Para qué zona sería? ¿Qué producto te gustaría llevar?', '¿Qué producto te gustaría llevar? ¿Para qué zona sería?']) assert.equal(await va(t, 'Quiero los S88, ¿cuánto sale el delivery?'), '¿Para qué zona sería?');
+  assert.match(await va('Claro, ¿para qué zona sería y qué producto te gustaría llevar?', 'tienen audifonos?', 'Tenemos los audífonos S88. ¿Te gustan?', 'no he elegido todavía, ¿cuánto cuesta el delivery?'), /qué producto/);
+  // Sin producto, o con solo el tipo, sí lo pregunta.
+  for (const t of ['cuanto es el delivery?', 'cuanto es el delivery de unos audifonos?']) assert.match(await va('Claro, ¿para qué zona sería y qué producto te gustaría llevar?', t), /qué producto/);
+});
+test('envía el enlace de lo que piden, y la web completa si es general', async () => {
+  const P = (nombre) => ({ nombre, precio: '$18 BCV', quedan: 2 }), ps = [P('RELOJ INTELIGENTE T900 ULTRA'), P('AUDÍFONOS S88'), P('AUDÍFONOS DOBLES Q10'), P('LÁMPARA HEXAGONAL'), P('WATCH 7 CON AUDÍFONOS'), P('CORREAS MINI')], d = { NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: 'x' }; let ve;
+  const va = async (resp, ...ts) => (await atiende({ run: async (m, o) => { ve = o.messages[0].content; return { response: bien(resp) }; } }, d, ps, ts.map((t, i) => ({ de: i % 2 ? 'tienda' : 'cliente', t })))).texto, C = (x) => `https://t.com/categoria/${x}/`, R = 'Claro que sí. ¿Cuál te gusta?';
+  assert.equal(await va(R, 'tienen audifonos?'), `Claro que sí. Aquí puedes ver los audífonos con fotos: ${C('audifonos')}\n\n¿Cuál te gusta?`); assert.match(ve, /la de toda la tienda es https:\/\/t\.com\)/);
+  for (const [t, x] of [['busco un reloj', 'smartwatches'], ['tienen smartwatch?', 'smartwatches'], ['hay correas para reloj?', 'accesorios'], ['que lamparas tienen?', 'jardines'], ['quiero una rosa eterna', 'lamparas'], ['venden humificadores?', 'humidificadores'], ['tienen mini impresoras?', 'impresoras'], ['busco un reloj con audifonos', 'smartwatches'], ['cuanto cuestan los audifonos?', 'audifonos'], ['relojes?', 'smartwatches']]) assert.ok((await va(R, t)).includes(`: ${C(x)}\n`), t);
+  for (const t of ['que venden?', 'Hola, qué productos tienen?', 'me pasas el catalogo?', 'que tienen?']) assert.match(await va(R, t), /todo lo que tenemos: https:\/\/t\.com\n\n¿Cuál/, t);
+  // La IA puso la web completa: se cambia por la de la sección, también si la pide después de hablar de eso.
+  assert.equal(await va('Míralos aquí: https://t.com. ¿Cuál te gusta?', 'que audifonos hay?'), `Míralos aquí: ${C('audifonos')}. ¿Cuál te gusta?`); assert.ok((await va(R, 'tienen audifonos?', 'Sí, claro. ¿Los quieres ver?', 'si, pasame el link')).includes(C('audifonos')));
+  assert.ok((await va(R, 'tienen audifonos?', 'Sí, varios. ¿Los quieres ver?', 'me pasas el enlace de accesorios?')).includes(C('accesorios'))); assert.match(await va(R, 'tienen relojes?', 'Sí, varios. ¿Los quieres ver?', 'me pasas el link de todos los productos?'), /todo lo que tenemos: https:\/\/t\.com\n/);
+  // De un modelo concreto, del delivery, de varias secciones o si ya se envió, no se añade el de la sección.
+  for (const ts of [['cuanto cuestan los s88?'], ['tienen delivery para un reloj?'], ['tienen audifonos?', `Mira: ${C('audifonos')} ¿Cuál te gusta?`, 'quiero unos audifonos baratos']]) assert.equal(await va(R, ...ts), R, ts.at(-1)); assert.doesNotMatch(await va(R, 'tienen relojes y audifonos?'), /categoria/);
 });
 test('envía los datos del pago móvil exactos, solo cuando los piden y sin que los escriba la IA', async () => {
   const D = 'Datos del pago móvil:\nBanco: Banco de Venezuela (0102)\nTeléfono: 04121112233\nCédula: 12345678';
