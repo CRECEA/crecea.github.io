@@ -3,7 +3,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
-import { abierta, atiende, binance, elegido, enLista, familia, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
+import { abierta, atiende, binance, elegido, enLista, familia, funciones, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
 const PS = [{ id: 'a', nombre: 'AUDIFONOS S88', precio: '$15,00', quedan: 4 }, { id: 'b', nombre: 'RELOJ HW9', precio: '$25,00', quedan: 0 }], CAT = 'https://wa.me/c/1';
@@ -498,6 +498,22 @@ test('varias opciones con precio salen siempre en lista', () => {
   const D = { CATALOGO: 'https://wa.me/c/1', WEB: 'https://t.com' }; assert.equal(reparo({ respuesta: 'Tengo estas opciones del Watch 7 disponibles. ¿Cuál te gusta?', productos: [] }, ps, D), null); assert.match(reparo({ respuesta: 'Hay 7 disponibles.', productos: [] }, ps, D), /cuántas unidades/);
   // Una sola opción, la misma lámpara armada o no, y lo que dice algo más de alguna, se quedan como están.
   for (const t of ['Los audífonos S88 están en {precio 4}. ¿Los quieres?', 'Están en {precio 4}, que serían {bolivares 4} a la tasa BCV de hoy.', 'La lámpara de nube viene desarmada en {precio 5} y armada en {precio 6}. ¿Cuál quieres?', 'El Watch 7 Max trae dos correas y está en {precio 1}, y los S88 en {precio 4}.', 'El Watch 7 Max es réplica AAA y cuesta {precio 1} y los S88 cuestan {precio 4}.', 'El Watch 7 Max en {bolivares 1} a la tasa BCV de hoy y los S88 en {divisas 4} en divisas.']) assert.equal(va(t), t);
+});
+test('las funciones de los relojes salen en lista', async () => {
+  const P = (id, nombre, quedan = 3) => ({ id, nombre, precio: '$16,00', quedan }); crecea.buscar_productos = () => ({ productos: [P('a', 'RELOJ INTELIGENTE T900 ULTRA'), P('b', 'RELOJ v20 pro'), P('c', 'AUDÍFONOS s88'), P('d', 'CORREAS MINI'), P('e', 'RELOJ CON CAMARA'), P('f', 'RELOJ INTELIGENTE T900 PROMAX L')], tasa_de_hoy: 100 });
+  env.PRECIOS = '{"reloj inteligente t900 ultra":15,"reloj v20 pro":40,"audifonos s88":18,"correas mini":4}'; await enciende(); let k = 0; const dice = (t) => { ia = async () => { k++; return bien(t); }; }; dice('Claro. ¿Te gusta?');
+  const va = async (c, t) => { k = 0; await manda(msj(c, t)); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)?.[1]; };
+  const una = await va('u1', 'que funciones tiene el t900 ultra?'); assert.equal(k, 0); assert.match(una, /Estas son las funciones del reloj inteligente T900 Ultra:\n\n• Recibe y hace llamadas\n• Recibe notificaciones de WhatsApp\n[^]*• Control de música\n\n¿Te gustaría llevarlo\?$/); assert.equal(una.match(/^• /gm).length, 19); assert.doesNotMatch(una, /inteligencia artificial/);
+  assert.match(await va('u2', 'qué hace el v20 pro?'), /• Control de música\n• Asistente de inteligencia artificial\n\n¿Te/); assert.equal(k, 0);
+  assert.match(await va('u3', 'Hola, cuáles son las funciones de los relojes?'), /de nuestros relojes inteligentes:[^]*El reloj V20 pro también tiene asistente de inteligencia artificial\.[^]*¿Qué modelo te interesa\?$/i); assert.equal(k, 0);
+  assert.match(await va('u5', 'qué funciones tiene el reloj con cámara?'), /del reloj con cámara X10 Ultra 3:[^]*• Control de música\n• Cámara\n\n¿Te gustaría/i); assert.equal(k, 0);
+  // Con otra pregunta, una función concreta u otro producto, contesta la IA; ella pone la lista con {funciones}.
+  for (const t of ['el t900 tiene la funcion de llamadas?', 'que trae la caja del t900?', 'qué funciones tienen los s88?', 'que funciones tienen las correas mini?', 'qué relojes tienen?', 'como funciona el t900?', 'qué funciones tiene el t900 y qué modelos hay disponibles?']) { await va(`v${t}`, t); assert.equal(k, 1, t); }
+  dice('Claro, el T900 Ultra está en {precio 1}. Sus funciones son: {funciones}. ¿Te gustaría llevarlo?'); assert.match(await va('u4', 'precio y funciones del t900 ultra'), /\$15 BCV\. Sus funciones son:\n\n• Recibe y hace[^]*música\n\n¿Te gustaría llevarlo\?$/); assert.equal(k, 1);
+  dice('El V20 Pro trae {funciones} y los audífonos S88 están en {precio 3}. ¿Te gustan?'); assert.match(await va('u6', 'qué funciones tiene el v20 pro y cuánto cuestan los s88?'), /trae:\n\n• Recibe[^]*• Asistente de inteligencia artificial\n\nY los audífonos S88 están en \$18 BCV/);
+  dice('Aquí tienes las funciones, {funciones}.'); const dos = await va('u7', 'precio y funciones del v20 pro y del x10 ultra 3'); assert.match(dos, /funciones:\n\n• Recibe[^]*también tiene asistente[^]*también tiene cámara\./i); assert.match(await va('u8', 'precio y funciones del t900 ultra'), /• Control de música(?:$|\n\n¿)/);
+  // Ya enviada, no se repite sola.
+  dice('Claro. ¿Te gusta?'); await va('u1', 'y que mas hace?'); assert.equal(k, 1);
 });
 test('envía los datos del pago móvil exactos, solo cuando los piden y sin que los escriba la IA', async () => {
   const D = 'Datos del pago móvil:\nBanco: Banco de Venezuela (0102)\nTeléfono: 04121112233\nCédula: 12345678';

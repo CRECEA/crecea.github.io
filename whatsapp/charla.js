@@ -1,6 +1,6 @@
 // Lo que el bot dice. Los datos salen de Crecea y el código revisa cada respuesta antes de enviarla.
 import { plano, verTasa } from '../app/logica.js';
-import { NOMBRES } from './guia.js';
+import { FUNCIONES, NOMBRES } from './guia.js';
 
 export const MODELO = '@cf/google/gemma-4-26b-a4b-it';
 const horaVE = (t) => new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', weekday: 'long', hour: 'numeric', minute: '2-digit' });
@@ -74,7 +74,7 @@ const siglas = (x) => [...plano(x).matchAll(/(?<![\p{L}\p{N}])(\p{L}{1,5})[\s-]?
 export const porModelo = (x, t) => siglas(x).some(([a, b]) => new RegExp(`${a === 'x' ? '(?<!\\d\\s*)' : ''}(?<![\\p{L}\\p{N}])${a}${a === 'x' ? '-?' : '[\\s-]*'}${b}(?!\\d)`, 'u').test(plano(t)));
 const COLOR = /\bcolor|\b(?:roj|negr|blanc|azul|celest|rosad|verd|morad|lila|gris|dorad|platead|naranj|beige|crema|amarill)/;
 const nombra = (t, m) => new RegExp(`(?<![\\w/.])${m}\\b`, 'i').test(t);
-const MARCA = /\{\s*(precio|divisas|bolivares)\s*(\d+)\s*\}/gi, LA_TASA = /\{\s*tasa\s*\}/gi, marcas = (t) => [...t.matchAll(MARCA)].map((m) => +m[2]);
+const MARCA = /\{\s*(precio|divisas|bolivares)\s*(\d+)\s*\}/gi, LA_TASA = /\{\s*tasa\s*\}/gi, LAS_FUNCIONES = /\{\s*funciones\s*\}/gi, marcas = (t) => [...t.matchAll(MARCA)].map((m) => +m[2]);
 // Palabras con las que se reconoce un producto en una frase; los modelos pesan más.
 const COMUNES = new Set('de del la las el los un una para por con en y o a al tipo que es son muy mas su tu te'.split(' '));
 const raiz = (w) => (/\d/.test(w) || w.length < 4 ? w : w.replace(/e?s$|e$/, ''));
@@ -150,7 +150,7 @@ function sinEnsenado(t, ps, notas, pregunta) {
 export function reparo(r, ps, d, notas = [], pregunta = '') {
   if (typeof r?.respuesta !== 'string' || !Array.isArray(r.productos)) return 'falta la respuesta';
   if (r.respuesta.length > 900) return 'es demasiado larga';
-  const con = marcas(r.respuesta), t = sinEnsenado([d.CATALOGO, d.WEB, d.WEB.replace(/^https?:\/\//, '')].reduce((x, u) => x.replaceAll(u, ' '), r.respuesta).replace(MARCA, ' PRECIO ').replace(LA_TASA, d.TASA ? ' TASA ' : '{tasa}').replace(d.HORARIO ? DE_HORAS : /$^/, ' ').replace(/\b(?:desde|a partir de)\s+(?:1|una)(?:\s+sola)?\s+unidad\b/gi, ' '), ps, notas, pregunta);
+  const con = marcas(r.respuesta), t = sinEnsenado([d.CATALOGO, d.WEB, d.WEB.replace(/^https?:\/\//, '')].reduce((x, u) => x.replaceAll(u, ' '), r.respuesta).replace(MARCA, ' PRECIO ').replace(LA_TASA, d.TASA ? ' TASA ' : '{tasa}').replace(LAS_FUNCIONES, d.FUNCIONES ? ' ' : '{}').replace(d.HORARIO ? DE_HORAS : /$^/, ' ').replace(/\b(?:desde|a partir de)\s+(?:1|una)(?:\s+sola)?\s+unidad\b/gi, ' '), ps, notas, pregunta);
   const solos = ps.filter((p) => modelos(p).some((m) => nombra(t, m) && ps.filter((q) => modelos(q).includes(m)).length === 1)), dichos = [...new Set([...[...r.productos, ...con].map((i) => ps[i - 1]), ...solos])];
   if (dichos.some((p) => !p)) return 'hay un número de producto que no está en la lista';
   if (/[{}]/.test(t)) return 'el precio se escribe solo como {precio N}';
@@ -291,6 +291,22 @@ export function elegido(ps, charla) {
 const PREGUNTA_CUAL = /¿[^?]*(?:\b(?:qu[eé]|cu[aá]l(?:es)?)\s+(?:(?:de|es|el|la|los|las|otro)\s+)*(?:modelo|producto|reloj|serie|art[ií]culo)|\bcu[aá]l\s+(?![^?]*\b(?:pagos?|m[eé]todos?|colou?r(?:es)?|env[ií]os?)\b)(?:de\s+(?:ellos|esos|los|las)|vas|quieres|elegiste|elijes|eliges|te\s+(?:gusta|interesa|llevas)))[^?]*\?/i;
 // Ofrecer apartado, que la tienda no tiene. «No manejamos apartados» sí se puede decir.
 const APARTA = (t) => /\b(?:te|se|lo|la|los|las)\s+(?:l[oa]s?\s+)?(?:apart[oaeé]\w*|reserv\w+|guard\w+)|\b(?:apart|reserv|guard)[aáeé]r?(?:te|se)?l[oa]s?\b|\b(?:apart(?:ar(?:te|se)?|amos|ad[oa]s?)|reserv(?:ar(?:te)?|amos|ad[oa]s?))\b/i.test(t.replace(/\bno\s+(?:\p{L}+\s+){0,4}(?:apart|reserv|guard)\p{L}*/giu, ' '));
+// Las funciones de los relojes. `de` es de cuáles se habla (vacío: de los relojes en general) y `solo`, si no pregunta nada más.
+const PIDE_FUNCIONES = /\b(?:funciones|caracteristicas|especificaciones)\b|\bque (?:mas )?(?:cosas )?(?:hacen?|trae|tiene|incluye|ofrece)\b|\bpara que sirven?\b/;
+const RESTO_FUNCIONES = /\b(?:funciones|caracteristicas|especificaciones|que|cual(?:es)?|son|es|todas?|todos|sus?|es[eoa]s?|est[eoa]s?|cosas|mas|hacen?|hacer|trae|tienen?|incluye|ofrece|puede|para|sirven?|lista|completa|manda|envia|pasa|saber|gustaria|conocer|ver)(?:me)?\b/g;
+export function funciones(ps, charla) {
+  const suyo = charla.at(-1)?.t || '', t = plano(suyo), ultima = plano(charla.filter((x) => x.de === 'tienda').at(-1)?.t || ''), esReloj = (p) => FUNCIONES.de.test(plano(p.nombre)) && !FUNCIONES.no.test(plano(p.nombre));
+  const mas = (p) => FUNCIONES.mas.filter(([r]) => r.test(plano(p.nombre))).map(([, x]) => x);
+  // «T900 Ultra» es uno, aunque haya otro T900; y «el reloj con cámara», el que la tiene.
+  const enteros = tratan(ps, suyo), porSiglas = ps.filter((p) => porModelo(p.nombre, suyo)); let de = enteros.length && porSiglas.every((p) => enteros.some((q) => q === p || siglas(q.nombre).some(([a, b]) => porModelo(p.nombre, `${a}${b}`)))) ? enteros : [...new Set([...enteros, ...porSiglas])];
+  if (!de.length && /\breloj\b.*\bcon camara\b/.test(t)) de = ps.filter((p) => esReloj(p) && /\bcamara\b/.test(plano(p.nombre)));
+  if (!de.length && !/reloj|watch/.test(t)) { const e = elegido(ps, charla); if (e) de = [e]; else if (!/reloj|watch/.test(ultima) || /audifono|lampara|consola|impresora|humidific|proyector/.test(ultima)) return null; }
+  const otros = !de.every(esReloj); if (otros && !(de = de.filter(esReloj)).length) return null;
+  const suyas = new Set(de.flatMap((p) => plano(p.nombre).split(/[^\p{L}\p{N}]+/u)).flatMap((w) => [w, ...(/^(\p{L}+)(\d+)$/u.exec(w)?.slice(1) || [])])), uno = de.length === 1 ? de[0] : null;
+  const queda = t.replace(RELLENO, ' ').replace(RESTO_FUNCIONES, ' ').split(/\s+/).filter((w) => w && !suyas.has(w) && ![...w.matchAll(/^(\p{L}+)(\d+)$/gu)].some((m) => suyas.has(m[1]) && suyas.has(m[2])));
+  const extra = uno ? [] : (de.length ? de : ps).filter((p) => p.quedan > 0 && esReloj(p) && mas(p).length).map((p) => `El ${vistoso(p).replace(/^Reloj/, 'reloj')} también tiene ${mas(p)[0].replace(/^./, (l) => l.toLowerCase())}.`);
+  return { uno, lista: [...FUNCIONES.todas, ...(uno ? mas(uno) : [])].map((x) => `• ${x}`).join('\n'), extra: extra.join(' '), hay: !de.length || de.some((p) => p.quedan > 0), solo: !otros && PIDE_FUNCIONES.test(t) && !queda.length && !/\b(?:modelos?|disponibles?|hay|venden?|comprar|precios?|cuant[oa]s?|cuestan?|costo|valor|bs)\b/.test(t) };
+}
 // Lo único que puede quedar sin contestar: despedidas, gracias, un «ok» o un emoji. Un «sí» a una pregunta, no.
 const sobra = (t, ultima) => { const x = plano(t).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim(); return !/\?/.test(t) && (!x || (DESPIDE.test(x) && x.length < 60) || /^(?:(?:ok|okey|okay|vale|listo|perfecto|bien|bueno|entiendo|entendido|excelente|genial|(?:ja|je)+|de acuerdo|igualmente|amen) ?)+$/.test(x) || (!ultima.includes('?') && /^(?:si+|dale|claro|no)$/.test(x))); };
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
@@ -315,10 +331,14 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     return xs.length ? `sí hay lo que pide: ${xs.map((p) => `${p.nombre}, número ${num(p)}`).join('; ')}. Ofrécelo con su precio` : null;
   };
   const fam = familia(ps, suyo), antes = charla.at(-2), saludo = () => { const h = (new Date(ahora).getUTCHours() + 20) % 24; return h < 12 ? 'buenos días' : h < 19 ? 'buenas tardes' : 'buenas noches'; };
+  const hola = !antes ? `¡Hola, ${saludo()}! ` : d.ANOCHE ? `¡${saludo().replace(/^b/, 'B')}! ` : '', fun = d.TEMAS.some((x) => x.includes('{funciones}')) ? funciones(ps, charla) : null;
+  if (fun) d.FUNCIONES = `${fun.lista}${fun.extra ? `\n\n${fun.extra}` : ''}`;
+  // Si solo pregunta qué hace el reloj, la lista sale directa, sin gastar IA. Si ya se le envió, contesta ella.
+  if (fun?.solo && fun.hay && !ver && antes?.de !== 'cliente' && !charla.some((x) => x.de === 'tienda' && x.t.includes(FUNCIONES.todas[0]))) return { texto: `${hola}${fun.uno ? `Estas son las funciones del ${vistoso(fun.uno).replace(/^Reloj/, 'reloj')}` : 'Estas son las funciones de nuestros relojes inteligentes'}:\n\n${fun.lista}\n\n${fun.extra ? `${fun.extra} ` : ''}${fun.uno ? '¿Te gustaría llevarlo?' : '¿Qué modelo te interesa?'}`, persona: false };
   // Si ya se venía hablando de ese modelo («¿te aparto el Watch 7 Max?» «sí, el watch 7»), sigue la IA.
   if (fam && !porModelo(fam.van[0].nombre, ultima)) {
     // Si solo nombra el modelo, la lista sale directa, sin gastar IA; si pregunta algo más, la escribe ella.
-    if (fam.solo && !ver && !pide && !bs && antes?.de !== 'cliente' && fam.van.every((p) => p.precio) && fam.van.length <= 8) return { texto: `${!antes ? `¡Hola, ${saludo()}! ` : d.ANOCHE ? `¡${saludo().replace(/^b/, 'B')}! ` : ''}Contamos con ${fam.van.length} modelos ${fam.nombre} disponibles:\n\n${fam.van.map((p) => `• ${vistoso(p)}: ${p.precio}`).join('\n')}\n\nCuéntame, ¿cuál te interesa?`, persona: false };
+    if (fam.solo && !ver && !pide && !bs && antes?.de !== 'cliente' && fam.van.every((p) => p.precio) && fam.van.length <= 8) return { texto: `${hola}Contamos con ${fam.van.length} modelos ${fam.nombre} disponibles:\n\n${fam.van.map((p) => `• ${vistoso(p)}: ${p.precio}`).join('\n')}\n\nCuéntame, ¿cuál te interesa?`, persona: false };
     d.NOMBRA += `. Hay ${fam.van.length} disponibles con ese nombre y no dijo cuál: contesta lo que pregunta y, si depende del modelo o quiere el precio, dile cuántos hay, ponlos todos en lista con su {precio N} y pregúntale en cuál está interesado`;
   }
   // Con los datos van las dos cosas: los avisa a ustedes y le pide el comprobante.
@@ -356,6 +376,8 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     texto = texto.replace(MARCA, (m, cual, i, pos, todo) => { const v = ps[i - 1][cual.toLowerCase()]; if (cual.toLowerCase() !== 'divisas') return v;
       // El precio en divisas siempre sale diciendo que lo es.
       const frase = `${todo.slice(0, pos).split(/[.!?\n]/).at(-1)} ${todo.slice(pos + m.length).split(/[.!?\n]/)[0]}`.replace(MARCA, ' '); return /\bdivisas\b/i.test(frase) ? v : `${v} en divisas`; }).replace(LA_TASA, d.TASA).replace(/\bBs\.?\s+Bs\b/g, 'Bs').replace(/\s*\(?\bal detal\b\)?/gi, '').replace(/BCV\s+(?:a\s+(?:la\s+)?)?(?:tasa\s+)?(?:del?\s+)?BCV/g, 'BCV');
+    // La lista de funciones va una sola vez y en sus propias líneas.
+    let puesta = false; texto = texto.replace(/[ \t]*\n*[ \t]*\{\s*funciones\s*\}[ \t]*[.,;]?\s*/gi, () => { if (puesta) return ' '; puesta = true; return `\n\n${d.FUNCIONES}\n\n`; }).trim().replace(`\n\n${d.FUNCIONES}`, (m, pos, todo) => (pos && /[\p{L}\p{N},;.]/u.test(todo[pos - 1]) ? `\u0001${m}` : m)).replace(/[,;.]?\u0001/, ':').replace(/(\n• [^\n]*\n\n)(\p{Ll})/u, (m, x, l) => x + l.toUpperCase());
     // Si dice que consulta, se consulta; y si consulta, se lo dice.
     let consulta = typeof r.consulta === 'string' && !/^\s*(null|ningun[oa]|no)?\W*$/i.test(r.consulta) ? r.consulta.split(/["{}<>|]/)[0].replace(/[',\s]+$/, '').trim().slice(0, 300) : null;
     if (!consulta && !pronto && DICE_CONSULTA.test(texto) && !d.PREGUNTADO?.length) consulta = suyos.at(-1)?.t || null;
@@ -368,6 +390,8 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     if (van.length === 1) texto = texto.replace(/\bte las (paso|env[ií]o|mando|muestro|dejo)\b/gi, 'te la $1');
     // Con fotos también se termina en pregunta.
     if (van.length && !texto.includes('?')) texto = `${texto || (van.length > 1 ? 'Aquí te las paso.' : 'Aquí te la paso.')} ${van.length > 1 && !van[0].todas ? '¿Cuál te gusta más?' : '¿Qué te parece?'}`;
+    // Lo que se añade al final no va pegado a la última línea de una lista.
+    texto = texto.replace(/^(• [^\n]*?) +(?=¿|Lo consulto)/gm, '$1\n\n');
     if (falta) return { texto: texto || `Claro, ya le aviso al equipo para que te envíe los datos ${falta} por aquí.`, persona: true, falta };
     // «Ya hice el pago»: nunca se queda sin respuesta.
     if (!texto && YA_PAGO.test(plano(suyo)) && /\bpag|transfer|binance|comprobante|capture/.test(plano(suyo))) return { texto: `¡Muchas gracias! Le aviso al equipo para que lo confirme.${/comprobante|captur/.test(plano(suyo)) ? '' : ' ¿Me envías el comprobante por aquí, por favor?'}`, persona: true };
