@@ -58,6 +58,17 @@ const suNombre = (x) => { if (typeof x !== 'string') return x; const xs = Object
 const aCrecea = (n, a) => (n === 'buscar_productos' && a?.texto ? { ...a, texto: suNombre(a.texto) } : n === 'preparar_venta' ? { ...a, productos: a.productos.map((p) => ({ ...p, producto: suNombre(p.producto) })) } : a);
 const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = nombreFijo(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
 const tienda = (env) => obj(env.TIENDA, 'tienda');
+async function crecea(env, name, a) {
+  const r = await env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
+  if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
+  const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
+}
+// Lo que la web pregunta: qué hay y qué se agotó, producto por producto. Aquí nunca salen cantidades, precios ni ventas. La web los enlaza por su id: el nombre lo cambian a menudo.
+const PARA_WEB = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' }; let hayWeb = { en: 0, r: null };
+async function existencias(env) {
+  if (Date.now() - hayWeb.en > MIN) try { hayWeb = { en: Date.now(), r: await obj(env.TIENDA, 'web')('web') }; } catch (x) { console.error('Web:', x?.message); hayWeb = { en: Date.now(), r: null }; }
+  return hayWeb.r?.productos ? Response.json(hayWeb.r, { headers: { ...PARA_WEB, 'cache-control': 'public, max-age=60' } }) : new Response('Sin datos', { status: 503, headers: { ...PARA_WEB, 'cache-control': 'no-store' } });
+}
 
 async function firmado(crudo, firma, secreto) {
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
@@ -85,6 +96,7 @@ async function volvio(env) {
 export default {
   async scheduled(e, env) { await volvio(env); },
   async fetch(p, env) {
+    if (p.method === 'GET' && new URL(p.url).pathname === '/existencias') return existencias(env);
     if (p.method !== 'POST' || new URL(p.url).pathname !== '/zernio') return new Response('Bot de Crecea', { status: 404 });
     if (!env.FIRMA) return new Response('Sin activar', { status: 503 });
     const crudo = await p.text(); if (!(await firmado(crudo, p.headers.get('x-zernio-signature') || '', env.FIRMA))) return new Response('Firma no válida', { status: 401 });
@@ -99,7 +111,7 @@ export class Tienda {
   // Los chats pasados se leen en un objeto aparte, «estudio», para no estorbar al que atiende.
   alarm() { return this.estudio.alarm(); }
   async fetch(p) {
-    const d = await p.json(); if (new URL(p.url).pathname === '/historias') return Response.json(await this.historias(d)); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
+    const d = await p.json(); if (new URL(p.url).pathname === '/web') return Response.json(await this.web()); if (new URL(p.url).pathname === '/historias') return Response.json(await this.historias(d)); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
     // «sinCupo»: desde cuándo falta. Empieza en 1 porque se publicó con el cupo agotado.
     const e = { encendido: false, humano: 0, duenos: {}, sinCupo: 1, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
@@ -124,6 +136,17 @@ export class Tienda {
     if (d.hecha && de(d.hecha.n)) de(d.hecha.n).r = d.hecha.r;
     if (Object.keys(d).length) await this.s.put('consultas', k);
     return { xs: k.xs, nueva, tomada, abiertas: k.xs.filter((x) => !x.r && !x.cerrada && ahora - x.ts < 23 * H) };
+  }
+  // Una sola lectura de Crecea cada 2 minutos para todas las visitas. Si falla, vale la última durante una hora; después la web se queda como estaba.
+  web() {
+    return this.leyendo ||= (async () => {
+      const g = await this.s.get('web'), edad = g ? Date.now() - g.en : Infinity; if (edad < 2 * MIN) return g.r;
+      try {
+        const n = await crecea(this.env, 'buscar_productos', {}); if (n.error || !n.productos?.length) throw new Error(n.error || 'sin productos');
+        if (n.encontrados > n.productos.length) throw new Error('lista incompleta'); const r = { productos: n.productos.map((x) => ({ id: x.id, nombre: x.nombre, hay: x.quedan > 0 })) };
+        await this.s.put('web', { en: Date.now(), r }); return r;
+      } catch (x) { console.error('Web:', x?.message); return edad < H ? g.r : {}; }
+    })().finally(() => { this.leyendo = null; });
   }
   // De qué producto es cada historia: { clave, ps, ts }. Sin clave, solo se sabe que está puesta hoy.
   async historias(d) {
@@ -439,11 +462,7 @@ export class Chat {
       // Armada es otra fila con su propio precio, para que pase por las mismas comprobaciones que los demás.
       const c = saber.centavos(p), bcv = c > 0 ? c + ARMADAS.mas : 0; return [{ ...uno, armada: false }, { ...uno, nombre: `${nombre} ARMADA`, armada: true, precio: bcv ? `${redondo(usd(bcv))} BCV` : null, divisas: redondo(usd(+cifras(p.precio) + ARMADAS.mas)), bolivares: bcv && t ? bs(usdABs(bcv, t)) : null }];
     })]; }
-  async crecea(name, a) {
-    const r = await this.env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${this.env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
-    if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
-    const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
-  }
+  crecea(name, a) { return crecea(this.env, name, a); }
   zernio(ruta, d, clave) { return zernio(this.env, ruta, d, clave); }
   // Si WhatsApp rechaza la tarjeta, el mismo texto sale normal.
   async dice(conv, accountId, message, clave) {

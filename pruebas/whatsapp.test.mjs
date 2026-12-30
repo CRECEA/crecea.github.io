@@ -716,3 +716,12 @@ test('a quien responde a una historia le da el precio sin preguntar de cuál', a
   await yo('quitar historias'); await yo('s88', H1); { const desde = reloj; await pasa(24 * 36e5 - 40e3); await yo('estado'); const e = msj('limite', 'precio?'); e.metadata = { quotedMessageId: wamid('584240000000', H1) }; await pasa(Math.max(0, desde + 24 * 36e5 - 35e3 - reloj)); e.message.sentAt = new Date(reloj).toISOString(); await manda(e); await pasa(7e3); await manda(msj('limite', 'por favor')); await pasa(6e4); assert.match(enviados.filter((x) => x[0] === 'limite').at(-1)[1], /S88 están en/); }
   await pasa(25 * 36e5); await yo('estado'); pide = ''; await cli('precio'); assert.match(pide, /precio/); assert.match(await yo('quitar historias'), /ya no tengo/); pide = ''; await cli('precio', H1); assert.match(pide, /precio/);
 });
+test('la web solo recibe qué está agotado, sin cantidades, y aguanta si Crecea falla', async () => {
+  const pide = async () => { const r = await bot.fetch(new Request('https://x/existencias'), env); return [r.status, r.headers.get('access-control-allow-origin'), await r.text()]; };
+  reloj += 1e9; let k = 0; crecea.buscar_productos = () => { k++; return { productos: [...PS, { id: 'd', nombre: 'HUMIFICADOR FLOR 🌼', precio: '$1', quedan: -1 }], encontrados: 3 }; };
+  const bueno = [200, '*', JSON.stringify({ productos: [{ id: 'a', nombre: 'AUDIFONOS S88', hay: true }, { id: 'b', nombre: 'RELOJ HW9', hay: false }, { id: 'd', nombre: 'HUMIFICADOR FLOR 🌼', hay: false }] })];
+  assert.deepEqual(await pide(), bueno); await Promise.all([pide(), pide()]); assert.equal(k, 1); reloj += 7e4; await pide(); assert.equal(k, 1);
+  // Falla: vale lo último durante una hora, y después no dice nada.
+  crecea.buscar_productos = () => ({ error: 'caído' }); reloj += 5 * 6e4; assert.deepEqual(await pide(), bueno); reloj += 36e5; assert.equal((await pide())[0], 503);
+  crecea.buscar_productos = () => ({ productos: [{ ...PS[1], quedan: 3 }] }); reloj += 7e4; assert.deepEqual(JSON.parse((await pide())[2]), { productos: [{ id: 'b', nombre: 'RELOJ HW9', hay: true }] });
+});
