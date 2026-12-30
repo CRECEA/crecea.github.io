@@ -8,6 +8,7 @@ import { plano, usd, bs, usdABs, verTasa } from '../app/logica.js';
 const S = 1e3, MIN = 60 * S, H = 60 * MIN;
 export const TIEMPOS = {
   junta: 8 * S,         // espera por si el cliente sigue escribiendo
+  historias: 30 * S,    // espera por si un dueño sigue anotando historias
   dentro: 15 * MIN,     // alguien de la tienda escribió en cualquier chat: el bot calla en todos
   chat: 2 * H,          // alguien de la tienda escribió en este chat: es suyo
   modo: H,             // un dueño probando como cliente que deja de escribir: vuelve a administrador
@@ -35,9 +36,9 @@ const MODO = /^\s*(?:\/\s*|(?:modo|barra)\s+)(cliente|admin|administrador|due[n�
 // «responde 3: solo en negro» contesta la pregunta 3 de un cliente. También vale deslizar el mensaje de la pregunta.
 const RESPONDE = /^\s*(?:responde(?:r|le)?|respuesta|r)\s*(?:a\s+)?(?:la\s+)?(?:pregunta\s+)?(?:n\.?\s*º?\s*|#)?(\d+)\s*(?:[:.,)-]\s*|\s)([\s\S]*\S)/i;
 const pregunta = (x) => `Pregunta n.º ${x.n} de ${x.nombre || 'un cliente'}${x.tel ? ` (+${x.tel})` : ''}:\n«${x.q}»${x.dijo && plano(x.dijo) !== plano(x.q) ? `\nEscribió: «${x.dijo}»` : ''}\n\nNo tengo ese dato. Le dije que lo consulto y le aviso. Desliza este mensaje, escribe la respuesta y yo se la doy.`;
-// «historia T900 Ultra», respondiendo a la historia o suelto: de qué producto es. Duran un día, igual que en WhatsApp; las que tienen código, un poco más por quien contesta tarde.
+// «historia T900 Ultra», respondiendo a la historia o suelto: de qué producto es. Vale 24 horas, igual que en WhatsApp. Se guarda un día más para contestar por la mañana a quien escribió de noche, cuando aún valía.
 const HISTORIA = /^\s*(?:(?:esta|la|nueva)\s+)*(?:historia|estado)s?(?=\s*[:,-]|\s+(?:de(?:l)?|es|son|con|nueva)\b|\s+\S)(?:\s+(?:de(?:l| la| los| las)?|es|son|con|nueva|hoy)(?![\p{L}]))*\s*[:,-]?\s*([\s\S]+)$/iu, DE_ESTADO = /^\s*(?:(?:esta|la|nueva)\s+)*estado/i;
-const DURA = { sin: 24 * H, con: 48 * H };
+const DURA = 24 * H;
 // Meta da a cada persona un código distinto para la misma historia, con el teléfono dentro: solo vale la parte del mensaje.
 export const claveCita = (id) => { if (!id) return null; try { const m = /[0-9A-F]{16,}(?![^]*[0-9A-F]{16})[^]*$/i.exec(atob(String(id).replace(/^wamid\./, '').replace(/-/g, '+').replace(/_/g, '/'))); if (m) return m[0].replace(/\0+$/, '').toUpperCase(); } catch { /* No venía así: vale entero. */ } return String(id); };
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
@@ -126,11 +127,12 @@ export class Tienda {
   }
   // De qué producto es cada historia: { clave, ps, ts }. Sin clave, solo se sabe que está puesta hoy.
   async historias(d) {
-    const ahora = Date.now(); let xs = ((await this.s.get('historias')) || []).filter((x) => ahora - x.ts < (x.clave ? DURA.con : DURA.sin)); const igual = (a, b) => a.length === b.length && a.every((n) => b.includes(n));
+    const ahora = Date.now(); let xs = ((await this.s.get('historias')) || []).filter((x) => ahora - x.ts < 2 * DURA); const igual = (a, b) => a.length === b.length && a.every((n) => b.includes(n));
     if (d.quita) xs = [];
-    if (d.nueva) { const { clave, ps } = d.nueva; xs = xs.filter((x) => (clave && x.clave === clave ? false : !igual(x.ps, ps) || (x.clave && x.clave !== clave && clave) || (x.clave && !clave))); xs = [...xs, { clave: clave || null, ps, ts: ahora }].slice(-60); }
-    if (Object.keys(d).length) await this.s.put('historias', xs);
-    return { xs, hoy: [...new Set(xs.filter((x) => ahora - x.ts < DURA.sin).flatMap((x) => x.ps))] };
+    if (d.nueva) { const { clave, ps } = d.nueva; xs = xs.filter((x) => (clave && x.clave === clave ? false : !igual(x.ps, ps) || (x.clave && x.clave !== clave && clave) || (x.clave && !clave))); xs = [...xs, { clave: clave || null, ps, ts: ahora }].slice(-300); }
+    if (d.quita || d.nueva) await this.s.put('historias', xs);
+    // `en`: cuándo escribió el cliente. Las de hoy son las que ya estaban anotadas entonces.
+    const en = d.en || ahora; return { xs, hoy: [...new Set(xs.filter((x) => x.ts <= en + S && en - x.ts < DURA).flatMap((x) => x.ps))] };
   }
   // Lo que le enseñan los dueños. Repetir la misma nota no la duplica.
   async saber(d) {
@@ -166,10 +168,12 @@ export class Chat {
     const hist = sale ? null : claveCita(e.metadata?.quotedMessageId);
     const charla = [...((await this.s.get('charla')) || []), { id: m.platformMessageId, de: sale ? 'tienda' : 'cliente', t: texto, ts, ...(hist && { hist }), ...(hist && e.metadata.quotedMessage && { citado: true }) }]; await this.s.put('charla', charla.slice(-24));
     if (sale && dueno) return;
-    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto, ...(hist && { hist }), ...(tipo === 'audio' && m.attachments[0].url && { audio: m.attachments[0].url }), ...(dueno && e.metadata?.quotedMessageId && { cita: [e.metadata.quotedMessageId, e.metadata.quotedMessage?.platformMessageId].filter(Boolean) }) });
+    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto, ...(hist && { hist }), ...(tipo === 'audio' && m.attachments[0].url && { audio: m.attachments[0].url }), ...(dueno && e.metadata?.quotedMessageId && { cita: [e.metadata.quotedMessageId, e.metadata.quotedMessage?.platformMessageId].filter(Boolean), ajena: !e.metadata.quotedMessage }) });
     await this.s.put({ pend, conv: { id: m.conversationId, cuenta: e.account.id, nombre: m.sender?.name && !sale ? m.sender.name : e.conversation?.participantName || '', tel, dueno } });
     // Probando como cliente espera lo mismo que con uno de verdad.
     const rapido = dueno && (pend.some((x) => esOrden(x.t)) || !(ahora - ((await this.s.get('modo')) || 0) < TIEMPOS.modo));
+    // Un dueño que va respondiendo a varias historias: se espera a que termine para confirmarlas todas en un solo mensaje.
+    if (rapido && pend.length && pend.every((x) => x.ajena) && !(await tienda(this.env)('consulta')).xs.some((y) => y.ids.some((i) => pend.some((x) => x.cita.includes(i))))) return this.s.setAlarm(Math.min(ahora + TIEMPOS.historias, pend[0].ts + 10 * TIEMPOS.historias));
     await this.s.setAlarm(!pend.length ? ahora + TIEMPOS.guarda : rapido ? ahora + S : Math.min(ahora + TIEMPOS.junta, pend[0].ts + 5 * TIEMPOS.junta));
   }
 
@@ -289,23 +293,25 @@ export class Chat {
   }
 
   // A cada mensaje que responde a una historia conocida le pone de qué producto es. Devuelve también las de hoy.
-  async conHistorias(charla) { const { xs, hoy } = await obj(this.env.TIENDA, 'tienda')('historias'); return [charla.map((x) => { const h = x.hist && xs.find((y) => y.clave === x.hist); return h ? { ...x, historia: h.ps } : x; }), hoy]; }
+  async conHistorias(charla) { const en = charla.filter((x) => x.de === 'cliente').at(-1)?.ts, { xs, hoy } = await obj(this.env.TIENDA, 'tienda')('historias', { en }); return [charla.map((x) => { const h = x.hist && xs.find((y) => y.clave === x.hist && x.ts - y.ts < DURA); return h ? { ...x, historia: h.ps } : x; }), hoy]; }
   // «historia …»: guarda de qué producto es la historia. Null si habla de otra cosa.
   async deHistoria(p, texto, orden) {
-    const pide = obj(this.env.TIENDA, 'tienda'), clave = claveCita(p.cita?.[0]);
+    const pide = obj(this.env.TIENDA, 'tienda'), suya = claveCita(p.cita?.[0]), clave = /^\s*(?:las\s+)?(?:historias|estados)\b/i.test(texto) && /[,;\n]|\s[ye]\s/i.test(texto) ? null : suya;
     if (/^(?:quita|quitar|borra|borrar|olvida|elimina|eliminar) (?:las |la |todas las )?historias?(?: de hoy)?$/.test(orden)) { await pide('historias', { quita: true }); return { texto: 'Listo, ya no tengo ninguna historia anotada.', conserva: true }; }
     if (/^(?:las |mis )?historias?(?: de hoy)?$/.test(orden)) {
       if (clave) return { texto: 'Dime de qué producto es esa historia. Respóndele otra vez con, por ejemplo: «historia T900 Ultra».', conserva: true };
       const { xs, hoy } = await pide('historias'); return { texto: hoy.length ? `Historias de hoy:\n${hoy.map((x) => `• ${x}${xs.some((y) => y.clave && y.ps.includes(x)) ? '' : ' (sin enlazar)'}`).join('\n')}\n\nPara quitarlas: «quitar historias».` : 'No tengo ninguna historia anotada hoy. Responde a la historia de la tienda desde tu WhatsApp con, por ejemplo: «historia T900 Ultra».', conserva: true };
     }
-    const m = HISTORIA.exec(texto); if (!m || (DE_ESTADO.test(texto) && !clave)) return null;
-    if (p.voz) return { texto: 'La historia escríbemela, por favor, para no confundir el modelo. Por ejemplo: «historia T900 Ultra».', conserva: true };
-    const { van, dudas } = deHistoria((await this.catalogo(await this.saber()))[1], m[1]);
+    const m = HISTORIA.exec(texto) || (suya && p.ajena ? [texto, texto] : null); if (!m || (DE_ESTADO.test(texto) && !clave)) return null;
+    // Respondiendo a la historia basta el nombre («T900 Ultra»): si no es justo el de un producto, habla de otra cosa.
+    const suelto = m[0] === m[1];
+    if (p.voz && !suelto) return { texto: 'La historia escríbemela, por favor, para no confundir el modelo. Por ejemplo: «historia T900 Ultra».', conserva: true };
+    const { van, dudas } = deHistoria((await this.catalogo(await this.saber()))[1], m[1]); if (suelto && (dudas.length || !van.length)) return null;
     if (dudas.length || !van.length) return { texto: `No anoté la historia. ${dudas.map(({ t, ns }) => (ns.length ? `«${t}» puede ser:\n${ns.slice(0, 8).map((x) => `• ${x}`).join('\n')}` : `No encuentro «${t}» en Crecea.`)).join('\n\n')}\n\nEscríbemela otra vez con el nombre completo${clave ? ', respondiendo a la historia' : ''}.`, conserva: true };
     // Sueltas, cada producto es de una historia distinta; respondiendo, son todos de esa.
     if (clave) await pide('historias', { nueva: { clave, ps: van } }); else for (const x of van) await pide('historias', { nueva: { ps: [x] } });
     const lista = van.map((x) => `• ${x}`).join('\n');
-    return { texto: clave ? `Historia anotada:\n${lista}\n\nA quien responda a esa historia preguntando el precio se lo doy directo.` : `Historias de hoy anotadas:\n${lista}\n\nNo me llegó a cuál historia te refieres. Si alguien pregunta solo «precio», le doy ${van.length > 1 ? 'los precios de las historias de hoy' : 'ese precio'}. Para que sepa exactamente cuál es, responde a la historia de la tienda desde tu WhatsApp con «historia ${van[0]}».`, conserva: true };
+    return { texto: clave ? `Historia anotada:\n${lista}\n\nDurante 24 horas, a quien responda a esa historia preguntando el precio se lo doy directo.` : `Historias de hoy anotadas:\n${lista}\n\nNo me llegó a cuál historia te refieres. Si alguien pregunta solo «precio», le doy ${van.length > 1 ? 'los precios de las historias de hoy' : 'ese precio'}. Para que sepa exactamente cuál es, responde a la historia de la tienda desde tu WhatsApp con «historia ${van[0]}».`, conserva: true, ...(clave && { anotada: van }) };
   }
   // Contesta como a un cliente, sin enviarle nada a nadie más.
   async ensaya(texto, hist) {
@@ -313,7 +319,7 @@ export class Chat {
     await this.s.put('ensayo', [...ens, { de: 'tienda', t: anotadas(a.fotos, a.texto || '(no contesto)'), ts: Date.now() }].slice(-16)); return { fotos: a.fotos, texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.consulta ? `\n\n(Aquí les preguntaría a ustedes: «${a.consulta}»)` : a.falta ? `\n\n(No tengo guardados los datos ${a.falta}. Escribe /admin y enséñamelos: «${/Binance/.test(a.falta) ? 'Aprende: Binance, correo…, alias…' : 'Aprende: pago móvil, teléfono…, cédula…, banco…'}».)` : a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}` };
   }
   async alDueno(conv, pend) {
-    const modo = (await this.s.get('modo')) || 0, cliente = pend[0].ts - modo < TIEMPOS.modo; if (!(await this.s.get('salida'))) pend = await this.oye(conv, cliente ? pend : pend.slice(0, 1));
+    const cola = pend, modo = (await this.s.get('modo')) || 0, cliente = pend[0].ts - modo < TIEMPOS.modo; if (!(await this.s.get('salida'))) pend = await this.oye(conv, cliente ? pend : pend.slice(0, 1));
     const p = pend[0], fin = pend.findIndex((x) => esOrden(x.t)),
       // Como cliente, los mensajes seguidos se contestan juntos.
       van = cliente && fin !== 0 ? pend.slice(0, fin < 0 ? pend.length : fin) : [p], hilo = [...((await this.s.get('charla')) || []).filter((x) => x.id !== p.id && x.ts <= p.m), { id: p.id, de: 'cliente', t: p.t, ts: p.m }];
@@ -337,7 +343,15 @@ export class Chat {
       else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
       else if ((r = await deEstudio((d) => obj(this.env.TIENDA, 'estudio')('estudio', d), (d) => obj(this.env.TIENDA, 'tienda')('saber', d), { conv: conv.id, cuenta: conv.cuenta, clave: p.id }, texto, orden))) { /* Hablaba de los chats pasados o de sus propuestas. */ }
       else if ((r = await this.deConsulta(p, texto, orden))) { /* Era la respuesta a una pregunta de un cliente. */ }
-      else if ((r = await this.deHistoria(p, texto, orden))) { /* Decía de qué producto es una historia. */ }
+      else if ((r = await this.deHistoria(p, texto, orden))) {
+        // Las que vienen detrás van en la misma confirmación.
+        const { xs } = await tienda(this.env)('consulta'), rs = [r];
+        for (const x of cola.slice(1)) {
+          if (!r.anotada || x.audio || !x.ajena || esOrden(x.t) || xs.some((y) => y.ids.some((i) => x.cita.includes(i)))) break;
+          const otra = await this.deHistoria(x, x.t, plano(x.t).replace(/[^\p{L}\p{N} ]/gu, '').trim()); if (!otra) break; rs.push(otra); van.push(x);
+        }
+        if (rs.length > 1) { const si = rs.flatMap((x) => x.anotada || []); r = { conserva: true, texto: [`Historias anotadas (${rs.filter((x) => x.anotada).length}):\n${si.map((x) => `• ${x}`).join('\n')}`, ...rs.filter((x) => !x.anotada).map((x) => x.texto), 'Durante 24 horas, a quien responda a esas historias preguntando el precio se lo doy directo.'].join('\n\n') }; }
+      }
       else if (guardada && p.voz && acepta) r = { texto: `Para ${guardada.anula ? 'anular' : 'guardar'} la venta necesito que me lo escribas: SÍ.`, conserva: true };
       else if (dictado && acepta && !repite) r = { texto: 'Por seguridad, eso confírmalo por escrito. Mándamelo otra vez y después escribe SÍ.', conserva: true };
       else if (guardada && !prop) r = { texto: `Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta: SÍ o NO.`, conserva: true };

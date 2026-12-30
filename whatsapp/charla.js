@@ -408,7 +408,7 @@ const PLURAL = /^(?:aud[ií]fonos|broches|correas|esencias|esferas|parlantes|cor
 function precioHistoria(ps, nombres, cual, cita) {
   const xs = nombres.map((n) => ps.find((p) => p.nombre === n)).filter(Boolean), hay = xs.filter((p) => p.quedan > 0 && p[cual]); if (!hay.length || (cita && hay.length < nombres.length)) return null;
   const cola = { divisas: ' en divisas', bolivares: ' a la tasa BCV de hoy', precio: '' }[cual], arm = (p) => p.armada === false && ps.find((q) => q.armada && formas(q.nombre)[0] === formas(p.nombre)[0])?.[cual];
-  if (hay.length > 1) return `${cita ? 'Claro que sí, estos son los de la historia' : 'Claro que sí, estos son los de nuestras historias de hoy'}:\n\n${hay.slice(0, 10).map((p) => `• ${vistoso(p)}: ${p[cual]}${cola}${arm(p) ? ` (ya armada, ${arm(p)})` : ''}`).join('\n')}\n\n¿Cuál te interesa?`;
+  if (hay.length > 1) return `${cita ? 'Claro que sí, estos son los de la historia' : 'Claro que sí, estos son los de nuestras historias de hoy'}:\n\n${hay.slice(0, 20).map((p) => `• ${vistoso(p)}: ${p[cual]}${cola}${arm(p) ? ` (ya armada, ${arm(p)})` : ''}`).join('\n')}\n\n¿Cuál te interesa?`;
   const [p] = hay, v = vistoso(p), son = PLURAL.test(v), ella = ELLA.test(v), art = ella ? (son ? 'las' : 'la') : son ? 'los' : 'el', nombre = COMUN.test(v) ? v[0].toLowerCase() + v.slice(1) : v, fin = cita ? `¿Te gustaría llevar${ella ? 'la' : 'lo'}${son ? 's' : ''}?` : `¿Es ${ella ? 'la' : 'el'} que te interesa?`.replace('¿Es', son ? '¿Son' : '¿Es').replace(/ (?:la|el) que te interesa/, (m) => (son ? ` ${art} que te interesan` : m));
   if (arm(p)) return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} viene desarmada en ${p[cual]}, y ya armada en ${arm(p)}${cola}. ${cita ? '¿Cómo la prefieres?' : fin}`;
   return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} ${son ? 'están' : 'está'} en ${p[cual]}${cola}. ${fin}`;
@@ -614,7 +614,8 @@ Aprender de los chats que ya atendieron:
 • «propuestas» te muestra las que faltan por aprobar
 
 Historias de WhatsApp:
-• Responde a la historia de la tienda desde tu WhatsApp con «historia T900 Ultra» y a quien pregunte por ella le doy el precio
+• Responde a cada historia de la tienda desde tu WhatsApp con el nombre del producto («T900 Ultra») y, durante 24 horas, a quien pregunte por ella le doy el precio
+• O todas en un mensaje: «historias: T900 Ultra, S88, lámpara de cubo»
 • «historias» te muestra las de hoy y «quitar historias» las borra
 
 Clientes:
