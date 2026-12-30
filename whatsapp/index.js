@@ -1,5 +1,5 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
-import { MODELO, anotadas, atiende, atiendeDueno, deHistoria, porModelo, transmite } from './charla.js';
+import { MODELO, anotadas, atiende, atiendeDueno, deHistoria, paraWeb, porModelo, transmite } from './charla.js';
 import { Estudio, deEstudio } from './estudio.js';
 import { ARMADAS, GUIA, NOMBRES } from './guia.js';
 import { escucha, VOZ } from './voz.js';
@@ -63,7 +63,7 @@ async function crecea(env, name, a) {
   if (r.status === 401) return { error: 'La llave de Crecea ya no es válida. Crea otra en Ajustes → Asistentes y vuelve a activar el bot.' }; if (!r.ok) throw new Error(`Crecea ${r.status}`);
   const { result, error } = await r.json(); if (error) throw new Error(error.message); const t = result.content[0].text; return result.isError ? { error: t } : JSON.parse(t);
 }
-// Lo que la web pregunta: qué hay y qué se agotó, producto por producto. Aquí nunca salen cantidades, precios ni ventas. La web los enlaza por su id: el nombre lo cambian a menudo.
+// Lo que la web pregunta: qué hay y qué se agotó, producto por producto. Aquí nunca salen cantidades, costos, ventas ni el precio en divisas; el BCV sí, que es el que se da a todos. La web los enlaza por su id: el nombre lo cambian a menudo.
 const PARA_WEB = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' }; let hayWeb = { en: 0, r: null };
 async function existencias(env) {
   if (Date.now() - hayWeb.en > MIN) try { hayWeb = { en: Date.now(), r: await obj(env.TIENDA, 'web')('web') }; } catch (x) { console.error('Web:', x?.message); hayWeb = { en: Date.now(), r: null }; }
@@ -93,10 +93,16 @@ async function volvio(env) {
   for (const d of van) if (!dichos.includes(d.tel)) try { await zernio(env, `${d.conv}/messages`, { accountId: d.cuenta, message }, `volvio-${t.sinCupo}-${d.tel}`); dichos.push(d.tel); await tienda(env)('estado', { vuelta: dichos }); } catch (x) { console.error(x?.message); }
   if (van.every((d) => dichos.includes(d.tel))) await tienda(env)('estado', { sinCupo: 0 });
 }
+// La foto que se subió a Crecea, solo de lo que hay a la venta.
+async function fotoWeb(env, id) {
+  const r = await obj(env.TIENDA, 'web')('foto', { id }).catch(() => ({})), m = /^data:(image\/(?:webp|jpeg|png));base64,([\w+/=]+)$/.exec(r.foto || '');
+  return m ? new Response(Uint8Array.from(atob(m[2]), (x) => x.charCodeAt(0)), { headers: { ...PARA_WEB, 'content-type': m[1], 'cache-control': 'public, max-age=3600' } }) : new Response('Sin foto', { status: 404, headers: { ...PARA_WEB, 'cache-control': 'public, max-age=60' } });
+}
 export default {
   async scheduled(e, env) { await volvio(env); },
   async fetch(p, env) {
     if (p.method === 'GET' && new URL(p.url).pathname === '/existencias') return existencias(env);
+    const f = p.method === 'GET' && /^\/foto\/([\w-]{3,100})$/.exec(new URL(p.url).pathname); if (f) return fotoWeb(env, f[1]);
     if (p.method !== 'POST' || new URL(p.url).pathname !== '/zernio') return new Response('Bot de Crecea', { status: 404 });
     if (!env.FIRMA) return new Response('Sin activar', { status: 503 });
     const crudo = await p.text(); if (!(await firmado(crudo, p.headers.get('x-zernio-signature') || '', env.FIRMA))) return new Response('Firma no válida', { status: 401 });
@@ -111,7 +117,7 @@ export class Tienda {
   // Los chats pasados se leen en un objeto aparte, «estudio», para no estorbar al que atiende.
   alarm() { return this.estudio.alarm(); }
   async fetch(p) {
-    const d = await p.json(); if (new URL(p.url).pathname === '/web') return Response.json(await this.web()); if (new URL(p.url).pathname === '/historias') return Response.json(await this.historias(d)); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
+    const d = await p.json(); if (new URL(p.url).pathname === '/web') return Response.json(await this.web()); if (new URL(p.url).pathname === '/foto') return Response.json(await this.foto(d.id)); if (new URL(p.url).pathname === '/historias') return Response.json(await this.historias(d)); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
     // «sinCupo»: desde cuándo falta. Empieza en 1 porque se publicó con el cupo agotado.
     const e = { encendido: false, humano: 0, duenos: {}, sinCupo: 1, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
@@ -143,10 +149,15 @@ export class Tienda {
       const g = await this.s.get('web'), edad = g ? Date.now() - g.en : Infinity; if (edad < 2 * MIN) return g.r;
       try {
         const n = await crecea(this.env, 'buscar_productos', {}); if (n.error || !n.productos?.length) throw new Error(n.error || 'sin productos');
-        if (n.encontrados > n.productos.length) throw new Error('lista incompleta'); const r = { productos: n.productos.map((x) => ({ id: x.id, nombre: x.nombre, hay: x.quedan > 0 })) };
+        if (n.encontrados > n.productos.length) throw new Error('lista incompleta'); const { precios } = await tienda(this.env)('saber'), base = inicial(this.env), r = { productos: n.productos.map((x) => { const c = precios[x.id] ?? base[nombreFijo(x.nombre)] ?? 0; return { id: x.id, hay: x.quedan > 0, ...paraWeb({ ...x, nombre: NOMBRES[nombreFijo(x.nombre)]?.[0] || x.nombre }), ...(c > 0 && { precio: c / 100 }) }; }) };
         await this.s.put('web', { en: Date.now(), r }); return r;
       } catch (x) { console.error('Web:', x?.message); return edad < H ? g.r : {}; }
     })().finally(() => { this.leyendo = null; });
+  }
+  async foto(id) {
+    if (!(await this.web()).productos?.some((x) => x.id === id && x.hay)) return {};
+    const g = (this.fotos ||= new Map()).get(id); if (g && Date.now() - g.en < (g.r.foto ? H : 5 * 6e4)) return g.r;
+    const r = await crecea(this.env, 'foto_producto', { producto: id }); const van = r.error ? {} : r; this.fotos.set(id, { en: Date.now(), r: van }); return van;
   }
   // De qué producto es cada historia: { clave, ps, ts }. Sin clave, solo se sabe que está puesta hoy.
   async historias(d) {

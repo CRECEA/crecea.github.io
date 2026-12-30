@@ -38,7 +38,7 @@ const items = (v) => v.lineas.map((l) => `${l.cant} × ${l.nombre} a ${L.usd(l.p
 async function buscar(nube, { texto }) {
   const n = await leer(nube), r = tx(texto) ? parecidos(n.productos, tx(texto)) : n.productos, t = n.negocio.tasa;
   return { negocio: n.negocio.nombre, tasa_guardada: t ? `Bs ${L.verTasa(t.valor)} por $, del ${cuando(t.fecha)}` : 'ninguna', ...(t && hoy(t.fecha) === hoy() && { tasa_de_hoy: t.valor / 1e4 }), metodos_de_pago: n.negocio.metodos, encontrados: r.length,
-    productos: r.slice(0, 200).map((p) => ({ id: p.id, nombre: p.nombre, precio: L.usd(p.detal), ...(n.negocio.mayor && p.mayor && { precio_mayor: L.usd(p.mayor) }), quedan: p.stock })) };
+    productos: r.slice(0, 200).map((p) => ({ id: p.id, nombre: p.nombre, ...(p.categoria && { categoria: p.categoria }), precio: L.usd(p.detal), ...(n.negocio.mayor && p.mayor && { precio_mayor: L.usd(p.mayor) }), quedan: p.stock })) };
 }
 
 async function ventas(nube, { desde, hasta }) {
@@ -138,6 +138,8 @@ async function confirmar(nube, { codigo }) {
 const s = (description, mas) => ({ type: 'string', description, ...mas }), num = (description) => ({ type: 'number', description });
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false }), METODO = { enum: L.METODOS.map((m) => m.id) };
 export const HERRAMIENTAS = [
+  // La pide el servidor de la tienda para su web; no se anuncia a los asistentes.
+  { name: 'foto_producto', interna: true, hacer: async (nube, { producto }) => ({ foto: (await nube('asistente_foto', { producto: tx(producto) })) || null }) },
   { name: 'buscar_productos', title: 'Buscar productos', description: 'Busca en el inventario: nombre, precio y cuántos quedan. También da la tasa guardada y los métodos de pago. Sin texto, devuelve todo.', inputSchema: obj({ texto: s('Palabras del nombre, el código o la categoría') }), annotations: { readOnlyHint: true }, hacer: buscar },
   { name: 'ver_ventas', title: 'Ver ventas', description: 'Ventas y totales de un día o de un período. Sin fechas, las de hoy (hora de Venezuela).', inputSchema: obj({ desde: s('AAAA-MM-DD'), hasta: s('AAAA-MM-DD, incluida') }), annotations: { readOnlyHint: true }, hacer: ventas },
   { name: 'preparar_venta', title: 'Preparar venta', description: 'Prepara una venta y devuelve su resumen con un código. No guarda nada. No inventes la forma de pago ni la cantidad: si faltan, pregúntalas.', inputSchema: obj({

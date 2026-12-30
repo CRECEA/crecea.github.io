@@ -45,6 +45,10 @@ test('buscar no enseña costos, clave ni otros negocios', async () => {
   const r = await usa('buscar_productos'), t = JSON.stringify(r); assert.deepEqual(r.productos.map((p) => [p.nombre, p.precio, p.quedan]), [['Audífonos S88', '$15,00', 5], ['Audífonos S99', '$20,00', 1], ['Cable', '$3,00', 9]]);
   assert.ok(!/777|7,77|secreta|Ajeno|logo|costo/.test(t)); assert.equal((await usa('buscar_productos', {}, LX)).encontrados, 0);
 });
+test('la foto de un producto: solo del negocio de la llave', async () => {
+  const f = (id, neg) => ({ id, negocio_id: neg, datos: 'data:image/webp;base64,AAEC' }); await sube(U, [['fotos', f('p1', 'neg')], ['fotos', f('otro', 'neg2')]]);
+  const ve = async (producto, ll) => (await usa('foto_producto', { producto }, ll)).foto; assert.deepEqual([await ve('p1'), await ve('p2'), await ve('otro'), await ve('p1', LX)], ['data:image/webp;base64,AAEC', null, null, null]);
+});
 test('usa la tasa del BCV de hoy aunque nadie abra la app, salvo la escrita hoy a mano', async () => {
   const pon = async (mas) => sube(U, [['negocios', { ...neg, actualizado: Date.now(), ...mas }, (await todo('negocios')).find((r) => r.d.id === 'neg').s]]), dia = (n) => new Date(Date.now() - 4 * 36e5 - n * 864e5).toISOString().slice(0, 10), que = async () => (await usa('buscar_productos')).tasa_de_hoy;
   const vieja = { valor: 3000000, fecha: Date.now() - 3 * 864e5, origen: 'manual' }; await pon({ tasa: vieja }); assert.equal(await que(), undefined);

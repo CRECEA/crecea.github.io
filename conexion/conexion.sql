@@ -97,3 +97,12 @@ begin
 end $$;
 revoke all on function public.asistente_leer(text, text, bigint, bigint, int, text), public.asistente_proponer(text, text, text, jsonb), public.asistente_guardar(text, text, text, bigint, jsonb, text) from public, authenticated;
 grant execute on function public.asistente_leer(text, text, bigint, bigint, int, text), public.asistente_proponer(text, text, text, jsonb), public.asistente_guardar(text, text, text, bigint, jsonb, text) to anon;
+
+-- La foto de un solo producto, para enseñar en la web de la tienda los recién llegados. (29-dic-2026)
+create or replace function public.asistente_foto(llave text, pase text, producto text) returns text
+language sql stable security definer set search_path = '' as $$
+  select r.d->>'datos' from public.conexion_de(llave, pase) c join public.registros r on r.usuario = c.usuario
+    where r.k = 'fotos_' || producto and r.a = 'fotos' and r.d->>'negocio_id' = c.negocio
+$$;
+revoke all on function public.asistente_foto(text, text, text) from public, authenticated;
+grant execute on function public.asistente_foto(text, text, text) to anon;

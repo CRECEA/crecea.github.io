@@ -31,7 +31,7 @@ export default {
     nube.tasa = tasa;
     if (m.method === 'initialize') return bien({ protocolVersion: VERSIONES.includes(m.params?.protocolVersion) ? m.params.protocolVersion : VERSIONES[0], capabilities: { tools: {} }, serverInfo: { name: 'crecea', title: 'Crecea', version: '1.0.0' }, instructions: GUIA });
     if (m.method === 'ping') return bien({});
-    if (m.method === 'tools/list') return bien({ tools: HERRAMIENTAS.map(({ hacer, ...h }) => h) });
+    if (m.method === 'tools/list') return bien({ tools: HERRAMIENTAS.filter((h) => !h.interna).map(({ hacer, ...h }) => h) });
     if (m.method !== 'tools/call') return error(-32601, 'Método no disponible.');
     const h = HERRAMIENTAS.find((x) => x.name === m.params?.name); if (!h) return error(-32602, 'Herramienta desconocida.');
     const dice = (x, isError) => bien({ content: [{ type: 'text', text: typeof x === 'string' ? x : JSON.stringify(x) }], ...(isError && { isError }) });

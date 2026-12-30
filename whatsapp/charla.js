@@ -202,6 +202,8 @@ const PIDE_BS = /\bbs\b|bol[ií]var|pago\s*m[oó]vil|transferencia|\btasa\b|al c
 // Varios modelos con el mismo nombre («watch 7»): se cuentan y se muestran todos para que elija.
 const RELLENO = /[^\p{L}\p{N}\s]|\b(?:hola|buen[oa]s?|dias|tardes|noches|ah|ok|okey|vale|y|a|o|el|la|los|las|un|una|unos|de|del|que (?:precio|costo|valor)|me|en|por|favor|porfa(?:vor)?|gracias|si|das?|dan|deme|regalas?|regalame|venden?|puedes?|dar|comprar|tienes?|tienen|tendras?|hay|quiero|quisiera|busco|necesito|dame|dime|info|informacion|interesa|precios?|costo|vale|valor|cuanto|cuestan?|cuesta|sale|esta|estan|disponibles?|modelos?|reloj(?:es)?(?: inteligentes?)?|smart ?watch(?:es)?)\b/gu;
 const PROPIOS = /\b(?:samsung|galaxy|apple|nike|watch|serie|ultra|max|promax|pro|reloj|audífonos)\b/g, vistoso = (p) => { const t = bonito(p).toLowerCase().replace(/\baaa\b/g, 'AAA').replace(/ l$/, ' L').replace(PROPIOS, (w, i) => (/^(?:reloj|audífonos)$/.test(w) && i ? w : w[0].toUpperCase() + w.slice(1))); const v = modelos(p).reduce((x, m) => x.replace(new RegExp(`\\b${m}\\b`, 'i'), m), t); return v[0].toUpperCase() + v.slice(1); };
+// Cómo sale en la web un producto recién llegado: nombre legible y sección. Manda el nombre; si no dice nada, la categoría de Crecea.
+export const paraWeb = (p) => ({ nombre: vistoso(p), seccion: secciones(p.nombre)[0] || secciones(p.categoria || '')[0] || null });
 export function familia(ps, t) {
   const con = siglas(t).map(([a, b]) => ({ s: `${a}${b}`, van: ps.filter((p) => p.quedan > 0 && porModelo(p.nombre, `${a}${b}`)) })).filter((x) => x.van.length); if (con.length !== 1 || con[0].van.length < 2) return null;
   const { s, van } = con[0], junto = plano(t).replace(/[^\p{L}\p{N}]+/gu, ''), suyas = van.map((p) => [...claves(p.nombre)]);

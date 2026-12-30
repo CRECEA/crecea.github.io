@@ -719,9 +719,14 @@ test('a quien responde a una historia le da el precio sin preguntar de cuál', a
 test('la web solo recibe qué está agotado, sin cantidades, y aguanta si Crecea falla', async () => {
   const pide = async () => { const r = await bot.fetch(new Request('https://x/existencias'), env); return [r.status, r.headers.get('access-control-allow-origin'), await r.text()]; };
   reloj += 1e9; let k = 0; crecea.buscar_productos = () => { k++; return { productos: [...PS, { id: 'd', nombre: 'HUMIFICADOR FLOR 🌼', precio: '$1', quedan: -1 }], encontrados: 3 }; };
-  const bueno = [200, '*', JSON.stringify({ productos: [{ id: 'a', nombre: 'AUDIFONOS S88', hay: true }, { id: 'b', nombre: 'RELOJ HW9', hay: false }, { id: 'd', nombre: 'HUMIFICADOR FLOR 🌼', hay: false }] })];
+  const bueno = [200, '*', JSON.stringify({ productos: [{ id: 'a', hay: true, nombre: 'Audifonos S88', seccion: 'audifonos', precio: 18 }, { id: 'b', hay: false, nombre: 'Reloj HW9', seccion: 'smartwatches' }, { id: 'd', hay: false, nombre: 'Humificador flor 🌼', seccion: 'humidificadores' }] })];
   assert.deepEqual(await pide(), bueno); await Promise.all([pide(), pide()]); assert.equal(k, 1); reloj += 7e4; await pide(); assert.equal(k, 1);
   // Falla: vale lo último durante una hora, y después no dice nada.
   crecea.buscar_productos = () => ({ error: 'caído' }); reloj += 5 * 6e4; assert.deepEqual(await pide(), bueno); reloj += 36e5; assert.equal((await pide())[0], 503);
-  crecea.buscar_productos = () => ({ productos: [{ ...PS[1], quedan: 3 }] }); reloj += 7e4; assert.deepEqual(JSON.parse((await pide())[2]), { productos: [{ id: 'b', nombre: 'RELOJ HW9', hay: true }] });
+  crecea.buscar_productos = () => ({ productos: [{ ...PS[1], quedan: 3 }] }); reloj += 7e4; assert.deepEqual(JSON.parse((await pide())[2]), { productos: [{ id: 'b', hay: true, nombre: 'Reloj HW9', seccion: 'smartwatches' }] });
+  // La foto: solo de lo que hay, guardada un rato; sin foto o con otra cosa dentro, 404.
+  let f = 0, datos = 'data:image/webp;base64,AAEC'; crecea.foto_producto = () => { f++; return { foto: datos }; }; const foto = (id) => bot.fetch(new Request(`https://x/foto/${id}`), env);
+  crecea.buscar_productos = () => ({ productos: [{ id: 'nuevo-1', nombre: 'POP', quedan: 2 }, { id: 'nuevo-2', nombre: 'OTRO', quedan: 0 }, { id: 'nuevo-3', nombre: 'MAS', quedan: 1 }] }); reloj += 5 * 6e4;
+  const r = await foto('nuevo-1'); assert.deepEqual([r.status, r.headers.get('content-type'), [...new Uint8Array(await r.arrayBuffer())]], [200, 'image/webp', [0, 1, 2]]); await foto('nuevo-1'); assert.equal(f, 1);
+  assert.equal((await foto('nuevo-2')).status, 404); assert.equal((await foto('ajeno')).status, 404); assert.equal(f, 1); datos = 'data:text/html;base64,AAEC'; assert.equal((await foto('nuevo-3')).status, 404);
 });
