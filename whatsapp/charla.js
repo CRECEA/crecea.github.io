@@ -389,10 +389,10 @@ export function figura(ps, t, cual = 'precio', ultima = '') {
   if (!hay.length || (de.length && !son.some((p) => f(p) === de[0]))) return null;
   return `${de.length ? `Por el momento no hay lámpara ${nom(de[0])}, pero tenemos ${hay.length > 1 ? 'estas disponibles' : 'esta disponible'}` : 'Claro que sí, el precio va por la figura de la lámpara. Tenemos disponible'}:\n\n${hay.map((p) => `• Lámpara ${nom(f(p))}: ${p[cual]}${cola}`).join('\n')}\n\nVienen desarmadas, y ya armadas cuestan un poco más. ${hay.length > 1 ? '¿Cuál figura te gusta más?' : '¿Te gustaría esa?'}`;
 }
-// Historias de WhatsApp. WhatsApp no enseña al bot la foto de la historia, solo un código: un dueño dice una vez de qué producto es y el precio se contesta directo.
+// Historias de WhatsApp. Comprobado el 29-dic-2026 con una de verdad: al responderla solo llega el texto, sin decir cuál es. Por eso un dueño anota las del día. Lo de enlazar cada una por su código queda por si Zernio empieza a mandarlo.
 export function deHistoria(ps, texto) {
   const van = [], dudas = [];
-  for (const t of texto.split(/[,;\n+]|\s+[ye]\s+/i).map((x) => x.replace(/[.!¡]+$/, '').trim()).filter(Boolean)) {
+  for (const t of texto.split(/[,;\n+•·*]|\s+[-–]\s+|\s+[ye]\s+/i).map((x) => x.replace(/^\s*(?:[-–]\s*|\d{1,2}[.)]\s+)/, '').replace(/[.!¡]+$/, '').trim()).filter(Boolean)) {
     // La armada y la desarmada salen en la misma historia: basta con una.
     const son = ps.filter((p) => !p.armada), f = formas(t)[0], mod = son.filter((p) => porModelo(`${p.nombre} · ${p.alias || ''}`, t)), xs = f ? son.filter((p) => p.armada === false && formas(p.nombre)[0] === f) : cercanos(mod.length ? mod : siglas(t).length ? [] : son, t);
     // «Correa T900» no es el reloj T900: lo que escribió tiene que estar en el nombre.
@@ -408,7 +408,8 @@ const PLURAL = /^(?:aud[ií]fonos|broches|correas|esencias|esferas|parlantes|cor
 function precioHistoria(ps, nombres, cual, cita) {
   const xs = nombres.map((n) => ps.find((p) => p.nombre === n)).filter(Boolean), hay = xs.filter((p) => p.quedan > 0 && p[cual]); if (!hay.length || (cita && hay.length < nombres.length)) return null;
   const cola = { divisas: ' en divisas', bolivares: ' a la tasa BCV de hoy', precio: '' }[cual], arm = (p) => p.armada === false && ps.find((q) => q.armada && formas(q.nombre)[0] === formas(p.nombre)[0])?.[cual];
-  if (hay.length > 1) return `${cita ? 'Claro que sí, estos son los de la historia' : 'Claro que sí, estos son los de nuestras historias de hoy'}:\n\n${hay.slice(0, 20).map((p) => `• ${vistoso(p)}: ${p[cual]}${cola}${arm(p) ? ` (ya armada, ${arm(p)})` : ''}`).join('\n')}\n\n¿Cuál te interesa?`;
+  // Una agotada también se dice: si no, a quien preguntó por ella le llegaría el precio de otro producto.
+  if (xs.length > 1) return `${cita ? 'Claro que sí, estos son los de la historia' : 'Claro que sí, estos son los de nuestras historias de hoy'}:\n\n${xs.slice(0, 20).map((p) => `• ${vistoso(p)}: ${p.quedan <= 0 ? 'agotado por el momento' : p[cual] ? `${p[cual]}${cola}${arm(p) ? ` (ya armada, ${arm(p)})` : ''}` : 'precio por confirmar'}`).join('\n')}\n\n¿Cuál te interesa?`;
   const [p] = hay, v = vistoso(p), son = PLURAL.test(v), ella = ELLA.test(v), art = ella ? (son ? 'las' : 'la') : son ? 'los' : 'el', nombre = COMUN.test(v) ? v[0].toLowerCase() + v.slice(1) : v, fin = cita ? `¿Te gustaría llevar${ella ? 'la' : 'lo'}${son ? 's' : ''}?` : `¿Es ${ella ? 'la' : 'el'} que te interesa?`.replace('¿Es', son ? '¿Son' : '¿Es').replace(/ (?:la|el) que te interesa/, (m) => (son ? ` ${art} que te interesan` : m));
   if (arm(p)) return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} viene desarmada en ${p[cual]}, y ya armada en ${arm(p)}${cola}. ${cita ? '¿Cómo la prefieres?' : fin}`;
   return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} ${son ? 'están' : 'está'} en ${p[cual]}${cola}. ${fin}`;
@@ -454,7 +455,8 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     if (m) return { texto: `${m}\n\n${llevan.van.length > 1 ? PREFIERE : 'Cuando hagas el pago, envíame el comprobante por aquí, por favor. ¿Te puedo ayudar con algo más?'}`, persona: false };
   }
   // Responde a una historia (o llega preguntando solo «precio» y hay historias de hoy): se le da el precio sin preguntarle de cuál.
-  const enLaCharla = nombrados(todos, hablan).length || secciones(hablan, todos).length || formas(hablan).length, deCual = citadas.length ? citadas : !enLaCharla && !tanda.some((x) => x.citado) ? d.HISTORIAS || [] : [];
+  // Lo que se habló hace más de 3 horas ya no cuenta: ese «precio» es por la historia que acaba de ver.
+  const ult = charla.at(-1)?.ts || 0, poco = charla.slice(-6).filter((x) => !x.ts || ult - x.ts < 3 * 36e5).map((x) => x.t).join(' '), enLaCharla = nombrados(todos, poco).length || secciones(poco, todos).length || formas(poco).length, deCual = citadas.length ? citadas : !enLaCharla && !tanda.some((x) => x.citado) ? d.HISTORIAS || [] : [];
   // «¿Precio de los audífonos?» en la historia de un reloj, o «precio, ¿y venden relojes?»: pregunta otra cosa.
   const suTipo = secciones(deCual.join(' · ')), otraCosa = (!enLaCharla || citadas.length) && secciones(dicho).some((s) => !suTipo.includes(s)) || /\b(?:y|e|tambien)\W+(?:tambien\s+)?(?:vend|tien|hay)/.test(plano(dicho));
   if (deCual.length && !otraCosa && !ver && !quiere.length && pidePrecio(dicho)) { const h = precioHistoria(ps, deCual, PIDE_DIVISAS.test(dicho) ? 'divisas' : PIDE_BS.test(dicho) ? 'bolivares' : 'precio', citadas.length > 0); if (h) return { texto: `${hola}${h}`, persona: false }; }
@@ -614,8 +616,7 @@ Aprender de los chats que ya atendieron:
 • «propuestas» te muestra las que faltan por aprobar
 
 Historias de WhatsApp:
-• Responde a cada historia de la tienda desde tu WhatsApp con el nombre del producto («T900 Ultra») y, durante 24 horas, a quien pregunte por ella le doy el precio
-• O todas en un mensaje: «historias: T900 Ultra, S88, lámpara de cubo»
+• Escríbeme las que publiques, todas en un mensaje: «historias: T900 Ultra, S88, lámpara de cubo». Durante 24 horas, a quien pregunte solo «precio» le doy los de esas
 • «historias» te muestra las de hoy y «quitar historias» las borra
 
 Clientes:

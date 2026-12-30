@@ -680,7 +680,12 @@ test('a quien responde a una historia le da el precio sin preguntar de cuál', a
   assert.match(await cli('precio', H2), /de nuestra historia está en \$11 BCV\. ¿Es el que te interesa\?$/); assert.match(await cli('precio'), /de nuestra historia/);
   // Lámpara: desarmada y armada. Sueltas: lista de las de hoy.
   assert.match(await yo('historia: lámpara de cubo', H2), /CUBO/); assert.match(await cli('precio', H2), /la lámpara cuadrada de cubo viene desarmada en \$13 BCV, y ya armada en \$18 BCV\. ¿Cómo la prefieres\?$/i);
-  assert.match(await yo('historias: s88'), /No me llegó a cuál historia/); assert.match(await cli('precio'), /historias de hoy:\n\n• [^\n]+\n• [^\n]+\n• [^\n]+\n\n¿Cuál te interesa\?$/); assert.match(await yo('historias'), /S88 \(sin enlazar\)/);
+  assert.match(await yo('historias: s88'), /^Historias de hoy anotadas[^]*los precios de las 3 historias de hoy\.$/); assert.match(await cli('precio'), /historias de hoy:\n\n• [^\n]+\n• [^\n]+\n• [^\n]+\n\n¿Cuál te interesa\?$/); assert.match(await yo('historias'), /S88/);
+  // Sin saber cuál vio: la agotada se dice, y las viñetas o números no pierden ninguna.
+  await yo('quitar historias'); assert.match(await yo('historias:\n1. T900 Ultra\n- S88\n• rosa eterna'), /T900 ULTRA\n• AUDIFONOS S88\n• ROSA ETERNA/); assert.match(await cli('precio?'), /T900 Ultra: \$11 BCV[^]*rosa eterna: agotado por el momento/i);
+  await yo('quitar historias'); assert.match(await yo('historias: T900 Ultra • rosa eterna • patineta'), /T900 ULTRA\n• ROSA ETERNA\n[^]*Estas no las anoté:\n\nNo encuentro «patineta»/); assert.match(await cli('precio?'), /T900 Ultra: \$11[^]*agotado/);
+  // Habló de otro producto hace horas y ahora pregunta por la historia.
+  await yo('quitar historias'); await yo('historias: T900 Ultra'); await cli('tienen el s88?', null, 'viejo'); await pasa(4 * 36e5); assert.match(await cli('precio?', null, 'viejo'), /T900 Ultra de nuestra historia está en \$11/); await yo('historias: s88');
   // Si ya se hablaba de un producto, «precio» es de ese.
   pide = ''; await cli('tienen el s88?', null, 'z'); await cli('y el precio?', null, 'z'); assert.match(pide, /y el precio/);
   // Los fallos que encontró Codex.

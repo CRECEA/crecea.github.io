@@ -300,18 +300,20 @@ export class Chat {
     if (/^(?:quita|quitar|borra|borrar|olvida|elimina|eliminar) (?:las |la |todas las )?historias?(?: de hoy)?$/.test(orden)) { await pide('historias', { quita: true }); return { texto: 'Listo, ya no tengo ninguna historia anotada.', conserva: true }; }
     if (/^(?:las |mis )?historias?(?: de hoy)?$/.test(orden)) {
       if (clave) return { texto: 'Dime de qué producto es esa historia. Respóndele otra vez con, por ejemplo: «historia T900 Ultra».', conserva: true };
-      const { xs, hoy } = await pide('historias'); return { texto: hoy.length ? `Historias de hoy:\n${hoy.map((x) => `• ${x}${xs.some((y) => y.clave && y.ps.includes(x)) ? '' : ' (sin enlazar)'}`).join('\n')}\n\nPara quitarlas: «quitar historias».` : 'No tengo ninguna historia anotada hoy. Responde a la historia de la tienda desde tu WhatsApp con, por ejemplo: «historia T900 Ultra».', conserva: true };
+      const { hoy } = await pide('historias'); return { texto: hoy.length ? `Historias de hoy:\n${hoy.map((x) => `• ${x}`).join('\n')}\n\nPara quitarlas: «quitar historias».` : 'No tengo ninguna historia anotada hoy. Escríbeme las que publiques, por ejemplo: «historias: T900 Ultra, S88».', conserva: true };
     }
     const m = HISTORIA.exec(texto) || (suya && p.ajena ? [texto, texto] : null); if (!m || (DE_ESTADO.test(texto) && !clave)) return null;
     // Respondiendo a la historia basta el nombre («T900 Ultra»): si no es justo el de un producto, habla de otra cosa.
     const suelto = m[0] === m[1];
     if (p.voz && !suelto) return { texto: 'La historia escríbemela, por favor, para no confundir el modelo. Por ejemplo: «historia T900 Ultra».', conserva: true };
     const { van, dudas } = deHistoria((await this.catalogo(await this.saber()))[1], m[1]); if (suelto && (dudas.length || !van.length)) return null;
-    if (dudas.length || !van.length) return { texto: `No anoté la historia. ${dudas.map(({ t, ns }) => (ns.length ? `«${t}» puede ser:\n${ns.slice(0, 8).map((x) => `• ${x}`).join('\n')}` : `No encuentro «${t}» en Crecea.`)).join('\n\n')}\n\nEscríbemela otra vez con el nombre completo${clave ? ', respondiendo a la historia' : ''}.`, conserva: true };
+    const duda = dudas.map(({ t, ns }) => (ns.length ? `«${t}» puede ser:\n${ns.slice(0, 8).map((x) => `• ${x}`).join('\n')}` : `No encuentro «${t}» en Crecea.`)).join('\n\n');
+    // En una lista suelta, las que sí entendió quedan anotadas.
+    if (!van.length || (dudas.length && clave)) return { texto: `No anoté la historia. ${duda}\n\nEscríbemela otra vez con el nombre completo${clave ? ', respondiendo a la historia' : ''}.`, conserva: true };
     // Sueltas, cada producto es de una historia distinta; respondiendo, son todos de esa.
     if (clave) await pide('historias', { nueva: { clave, ps: van } }); else for (const x of van) await pide('historias', { nueva: { ps: [x] } });
-    const lista = van.map((x) => `• ${x}`).join('\n');
-    return { texto: clave ? `Historia anotada:\n${lista}\n\nDurante 24 horas, a quien responda a esa historia preguntando el precio se lo doy directo.` : `Historias de hoy anotadas:\n${lista}\n\nNo me llegó a cuál historia te refieres. Si alguien pregunta solo «precio», le doy ${van.length > 1 ? 'los precios de las historias de hoy' : 'ese precio'}. Para que sepa exactamente cuál es, responde a la historia de la tienda desde tu WhatsApp con «historia ${van[0]}».`, conserva: true, ...(clave && { anotada: van }) };
+    const lista = van.map((x) => `• ${x}`).join('\n'), { hoy } = await pide('historias');
+    return { texto: clave ? `Historia anotada:\n${lista}\n\nDurante 24 horas, a quien responda a esa historia preguntando el precio se lo doy directo.` : `Historias de hoy anotadas:\n${lista}\n\nDurante 24 horas, a quien pregunte solo «precio» le doy ${hoy.length > 1 ? `los precios de las ${hoy.length} historias de hoy` : 'ese precio'}.${duda ? `\n\nEstas no las anoté:\n\n${duda}\n\nMándamelas otra vez con el nombre completo: «historias: …», y las sumo.` : ''}`, conserva: true, ...(clave && { anotada: van }) };
   }
   // Contesta como a un cliente, sin enviarle nada a nadie más.
   async ensaya(texto, hist) {
