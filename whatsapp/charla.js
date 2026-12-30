@@ -389,7 +389,34 @@ export function figura(ps, t, cual = 'precio', ultima = '') {
   if (!hay.length || (de.length && !son.some((p) => f(p) === de[0]))) return null;
   return `${de.length ? `Por el momento no hay lámpara ${nom(de[0])}, pero tenemos ${hay.length > 1 ? 'estas disponibles' : 'esta disponible'}` : 'Claro que sí, el precio va por la figura de la lámpara. Tenemos disponible'}:\n\n${hay.map((p) => `• Lámpara ${nom(f(p))}: ${p[cual]}${cola}`).join('\n')}\n\nVienen desarmadas, y ya armadas cuestan un poco más. ${hay.length > 1 ? '¿Cuál figura te gusta más?' : '¿Te gustaría esa?'}`;
 }
+// Historias de WhatsApp. WhatsApp no enseña al bot la foto de la historia, solo un código: un dueño dice una vez de qué producto es y el precio se contesta directo.
+export function deHistoria(ps, texto) {
+  const van = [], dudas = [];
+  for (const t of texto.split(/[,;\n+]|\s+[ye]\s+/i).map((x) => x.replace(/[.!¡]+$/, '').trim()).filter(Boolean)) {
+    // La armada y la desarmada salen en la misma historia: basta con una.
+    const son = ps.filter((p) => !p.armada), f = formas(t)[0], mod = son.filter((p) => porModelo(`${p.nombre} · ${p.alias || ''}`, t)), xs = f ? son.filter((p) => p.armada === false && formas(p.nombre)[0] === f) : cercanos(mod.length ? mod : siglas(t).length ? [] : son, t);
+    // «Correa T900» no es el reloj T900: lo que escribió tiene que estar en el nombre.
+    const cabe = (p) => { const ks = new Set([...claves(p.nombre), ...claves(p.alias || '')]); return f || siglas(t).reduce((x, [a, b]) => x.replace(new RegExp(`${a}[\\s-]?${b}`, 'g'), ' '), plano(t)).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !COMUNES.has(w)).map(raiz).every((w) => ks.has(w) || (/^(?:reloj|inteligent|smartwatch|watch)$/.test(w) && secciones(p.nombre).includes('smartwatches')) || /^(?:nuev[oa]?|model[oa]?)$/.test(w)); };
+    const ns = [...new Set((xs.length ? xs : mod).map((p) => p.nombre))]; if (ns.length === 1 && cabe(ps.find((p) => p.nombre === ns[0]))) { if (!van.includes(ns[0])) van.push(ns[0]); } else dudas.push({ t, ns });
+  }
+  return { van, dudas };
+}
+const SOLO_PRECIO = /\b(?:es[eo]s?|esas?|est[eo]s?|estas?|aquel(?:la)?|ahi|aqui|alli|lamparas?|audifonos|productos?|articulos?|historias?|estados?|foto|video|publicaron|subieron|muestran|ves|ver|saber|saldria|seria|son|es|bs|bcv|bolivares|divisas|dolares|efectivo|binance|zinli|al|cambio|mas|informacion|info|quisiera|gustaria|podrian?|puede|por fa|amig[oa]s?|bella|hermosa?|lind[oa]s?|bonit[oa]s?|tal|como|bro|pana)\b/g;
+const pidePrecio = (t) => { const x = plano(t).replace(/\bpre[sz]io/g, 'precio'); return (CUANTO.test(x) || /\bcuanto (?:sale|es|esta)|\binfo\b|\binformacion\b/.test(x)) && !x.replace(RELLENO, ' ').replace(SOLO_PRECIO, ' ').replace(/[^\p{L}\p{N}]+/gu, '').trim(); };
+const PLURAL = /^(?:aud[ií]fonos|broches|correas|esencias|esferas|parlantes|cornetas|lentes)\b/i, ELLA = /^(?:l[aá]mpara|consola|mini (?:l[aá]mpara|impresora)|impresora|rosa|esferas|correas|esencias|cornetas|c[aá]mara)\b/i, COMUN = /^(?:aud[ií]fonos|broches|correas|esencias|esferas|parlantes|cornetas|lentes|l[aá]mpara|consola|mini|impresora|rosa|c[aá]mara|reloj|ventilador|humidificador|protector|combo|astronautas|papel|proyector|cable|cargador)\b/i;
+// El precio de lo que sale en la historia. `cita`: se sabe a cuál respondió; si no, son las historias de hoy. Null si falta algún precio o alguno está agotado: eso lo explica la IA.
+function precioHistoria(ps, nombres, cual, cita) {
+  const xs = nombres.map((n) => ps.find((p) => p.nombre === n)).filter(Boolean), hay = xs.filter((p) => p.quedan > 0 && p[cual]); if (!hay.length || (cita && hay.length < nombres.length)) return null;
+  const cola = { divisas: ' en divisas', bolivares: ' a la tasa BCV de hoy', precio: '' }[cual], arm = (p) => p.armada === false && ps.find((q) => q.armada && formas(q.nombre)[0] === formas(p.nombre)[0])?.[cual];
+  if (hay.length > 1) return `${cita ? 'Claro que sí, estos son los de la historia' : 'Claro que sí, estos son los de nuestras historias de hoy'}:\n\n${hay.slice(0, 10).map((p) => `• ${vistoso(p)}: ${p[cual]}${cola}${arm(p) ? ` (ya armada, ${arm(p)})` : ''}`).join('\n')}\n\n¿Cuál te interesa?`;
+  const [p] = hay, v = vistoso(p), son = PLURAL.test(v), ella = ELLA.test(v), art = ella ? (son ? 'las' : 'la') : son ? 'los' : 'el', nombre = COMUN.test(v) ? v[0].toLowerCase() + v.slice(1) : v, fin = cita ? `¿Te gustaría llevar${ella ? 'la' : 'lo'}${son ? 's' : ''}?` : `¿Es ${ella ? 'la' : 'el'} que te interesa?`.replace('¿Es', son ? '¿Son' : '¿Es').replace(/ (?:la|el) que te interesa/, (m) => (son ? ` ${art} que te interesan` : m));
+  if (arm(p)) return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} viene desarmada en ${p[cual]}, y ya armada en ${arm(p)}${cola}. ${cita ? '¿Cómo la prefieres?' : fin}`;
+  return `Claro que sí, ${art} ${nombre}${cita ? '' : ' de nuestra historia'} ${son ? 'están' : 'está'} en ${p[cual]}${cola}. ${fin}`;
+}
 export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now()) {
+  // Lo que escribió desde la última respuesta, y las historias a las que respondía.
+  const tanda = d.PEND ? charla.filter((x) => d.PEND.includes(x.id)) : charla.slice(charla.findLastIndex((x) => x.de === 'tienda') + 1), dicho = tanda.map((x) => x.t).join('. '), citadas = [...new Set(tanda.flatMap((x) => x.historia || []))];
+  charla = charla.map((x) => (x.historia?.length ? { ...x, t: `${x.t} [responde a la historia de: ${x.historia.join(', ')}]` } : x));
   // «Exagonal», «hesagonal»: es la hexagonal.
   charla = charla.map((x) => (x.de === 'cliente' ? { ...x, t: x.t.replace(/(?<![\p{L}])h?e(?:x|xs|cs|s|z)[aá]gon(?=al|o)/giu, 'hexagon') } : x));
   const datos = {}, hay2 = [['movil', pagoMovil(notas)], ['binance', binance(notas)]].filter(([, x]) => x), van2 = hay2.flatMap(([, x]) => x.van);
@@ -418,7 +445,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   if (fun) d.FUNCIONES = `${fun.lista}${fun.extra ? `\n\n${fun.extra}` : ''}`;
   // Si solo pregunta qué hace el reloj, la lista sale directa, sin gastar IA. Si ya se le envió, contesta ella.
   if (fun?.solo && fun.hay && !ver && antes?.de !== 'cliente' && !charla.some((x) => x.de === 'tienda' && x.t.includes(FUNCIONES.todas[0]))) return { texto: `${hola}${fun.uno ? `Estas son las funciones del ${vistoso(fun.uno).replace(/^Reloj/, 'reloj')}` : 'Estas son las funciones de nuestros relojes inteligentes'}:\n\n${fun.lista}\n\n${fun.extra ? `${fun.extra} ` : ''}${fun.uno ? '¿Te gustaría llevarlo?' : '¿Qué modelo te interesa?'}`, persona: false };
-  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, junto = charla.slice(charla.findLastIndex((x) => x.de === 'tienda') + 1).map((x) => x.t).join('. '), previas = charla.slice(0, -1).slice(-8), quiere = pideDatos(junto, ultima, previas.map((x) => (x.de === 'cliente' ? x.t : (x.t.match(/Datos (?:del pago móvil|de Binance):/g) || []).join(' '))).join(' '), pagoEnCurso(previas.slice(-4).map((x) => x.t).join(' '))), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
+  const NOM = { movil: 'del pago móvil', binance: 'de Binance' }, junto = dicho, previas = charla.slice(0, -1).slice(-8), quiere = pideDatos(junto, ultima, previas.map((x) => (x.de === 'cliente' ? x.t : (x.t.match(/Datos (?:del pago móvil|de Binance):/g) || []).join(' '))).join(' '), pagoEnCurso(previas.slice(-4).map((x) => x.t).join(' '))), da = quiere.filter((k) => datos[k]), deQue = da.map((k) => NOM[k]).join(' y '), sin = quiere.filter((k) => !datos[k]).map((k) => NOM[k]).join(' y '), falta = da.length ? '' : sin;
   // Ya tiene los datos y pide solo el monto, o dice si la lámpara la quiere armada: sale directo.
   const pagando = /Datos (?:del pago móvil|de Binance):|Monto a pagar:/.test(ultima), llevan = lleva(todos, charla), PREFIERE = '¿La prefieres desarmada o ya armada?';
   if (pagando && !quiere.length && !ver && llevan && antes?.de !== 'cliente' && !YA_PAGO.test(plano(suyo)) && suyo.length < 60 && (pideMonto(suyo) || (ultima.includes(PREFIERE) && /armada/.test(plano(suyo)))) && !/delivery|envio|garantia|horario/.test(plano(suyo))) {
@@ -426,6 +453,11 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
     const dicho = en.length ? en : [...(/Datos del pago móvil:|: Bs /.test(ultima) ? ['movil'] : []), ...(/Datos de Binance:| en divisas/.test(ultima) ? ['binance'] : [])], m = dicho.length && monto(llevan, dicho, charla);
     if (m) return { texto: `${m}\n\n${llevan.van.length > 1 ? PREFIERE : 'Cuando hagas el pago, envíame el comprobante por aquí, por favor. ¿Te puedo ayudar con algo más?'}`, persona: false };
   }
+  // Responde a una historia (o llega preguntando solo «precio» y hay historias de hoy): se le da el precio sin preguntarle de cuál.
+  const enLaCharla = nombrados(todos, hablan).length || secciones(hablan, todos).length || formas(hablan).length, deCual = citadas.length ? citadas : !enLaCharla && !tanda.some((x) => x.citado) ? d.HISTORIAS || [] : [];
+  // «¿Precio de los audífonos?» en la historia de un reloj, o «precio, ¿y venden relojes?»: pregunta otra cosa.
+  const suTipo = secciones(deCual.join(' · ')), otraCosa = (!enLaCharla || citadas.length) && secciones(dicho).some((s) => !suTipo.includes(s)) || /\b(?:y|e|tambien)\W+(?:tambien\s+)?(?:vend|tien|hay)/.test(plano(dicho));
+  if (deCual.length && !otraCosa && !ver && !quiere.length && pidePrecio(dicho)) { const h = precioHistoria(ps, deCual, PIDE_DIVISAS.test(dicho) ? 'divisas' : PIDE_BS.test(dicho) ? 'bolivares' : 'precio', citadas.length > 0); if (h) return { texto: `${hola}${h}`, persona: false }; }
   const fig = !ver && antes?.de !== 'cliente' && figura(ps, suyo, PIDE_DIVISAS.test(suyo) ? 'divisas' : PIDE_BS.test(suyo) ? 'bolivares' : 'precio', ultima); if (fig) return { texto: `${hola}${fig}`, persona: false };
   // Si ya se venía hablando de ese modelo («¿te aparto el Watch 7 Max?» «sí, el watch 7»), sigue la IA.
   if (fam && !porModelo(fam.van[0].nombre, ultima)) {
@@ -444,6 +476,7 @@ export async function atiende(ia, d, todos, charla, notas = [], ahora = Date.now
   if (paga && !ver && !plano(junto).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(DE_PAGAR, ' ').trim()) return { texto: `${hola}Claro, aquí te paso los datos ${deQue}.${sinMonto(0)}`, persona: true };
   const elige1 = elegido(ps, charla);
   if (elige1) d.NOMBRA = `${d.NOMBRA ? `${d.NOMBRA}. ` : ''}Se viene hablando de ${elige1.nombre} (número ${num(elige1)}): si quiere comprarlo, ya lo eligió; no le preguntes qué modelo es, qué producto lleva ni cuál quiere. Si pregunta por el delivery, solo te falta la zona: "Claro, ¿para qué zona sería?". Si ya dijo que sí lo quiere, no le preguntes otra vez si le gustaría llevarlo: pregunta cómo prefiere pagar o si es para regalo`;
+  if (citadas.length) d.NOMBRA = `${d.NOMBRA ? `${d.NOMBRA}. ` : 'Se viene hablando de una historia. '}El cliente respondió a nuestra historia de WhatsApp de ${citadas.join(', ')}: habla de eso, no le preguntes de qué producto se trata`;
   if (falta) d.PAGO = `El cliente pide los datos ${falta} y tú no los tienes: dile que el equipo se los envía por aquí enseguida, y pon "persona" en true. No lo consultes`;
   const esquema = obj({ respuesta: txt, productos: { type: 'array', items: { type: 'integer' } }, no_hay: si, persona: si, consulta: nada('string'), ...(ver && { fotos: { type: 'array', items: { type: 'integer' } } }) }); let nota = '', sinFoto = false;
   for (let i = 0; i < 2; i++) {
@@ -579,6 +612,10 @@ Cuando un cliente pregunta algo que no sé, te lo pregunto por aquí:
 Aprender de los chats que ya atendieron:
 • «aprender de los chats» y te propongo respuestas
 • «propuestas» te muestra las que faltan por aprobar
+
+Historias de WhatsApp:
+• Responde a la historia de la tienda desde tu WhatsApp con «historia T900 Ultra» y a quien pregunte por ella le doy el precio
+• «historias» te muestra las de hoy y «quitar historias» las borra
 
 Clientes:
 • «/cliente» para hablarme como un cliente y «/admin» para volver

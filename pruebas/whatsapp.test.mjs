@@ -2,7 +2,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import bot, { Chat, Tienda, TIEMPOS, noche, tarjeta } from '../whatsapp/index.js';
+import bot, { Chat, Tienda, TIEMPOS, claveCita, noche, tarjeta } from '../whatsapp/index.js';
 import { abierta, atiende, binance, diceDelivery, elegido, enLista, familia, figura, funciones, lleva, pagoMovil, pideDatos, pidePago, porModelo, reparo } from '../whatsapp/charla.js';
 
 const ALBUM = { 'audifonos s88': ['s88-1.jpg', 's88-2.jpg', 's88-3.jpg', 's88-4.jpg', '../malo.jpg'], 'reloj hw9': ['hw9-1.jpg'], 'reloj t900': ['t900-1.jpg', 't900-2.mp4'] };
@@ -658,4 +658,40 @@ test('con los datos de pago va el monto, si lo pide', async () => {
   for (const y of ['También una de nube armada', 'y dos s88', 'agrégame la de nube', 'dame una más']) assert.equal(q('Quiero una de cubo armada', 'Sí hay, ¿algo más?', y, 'Claro.', pm), null, y);
   const enBs = await va('x', ['Quiero los S88, pásame el pago móvil', 'Datos del pago móvil:\nBanco: X', '¿Cuánto es en Bs? No uso Binance']); assert.match(enBs, /S88: Bs 17\.081,40\n/i); assert.doesNotMatch(enBs, /\$/);
   for (const x of [['la de nube y la de cubo'], ['la de nube', 'Sí hay.', 'mejor otra'], ['la de nube', 'Sí hay.', 'ya no quiero esa'], ['quiero 9 s88'], ['hola']]) assert.equal(q(...x), null, x.at(-1));
+});
+test('a quien responde a una historia le da el precio sin preguntar de cuál', async () => {
+  // Cada persona recibe otro código para la misma historia: cambia el teléfono y no la parte final.
+  const wamid = (tel, id) => `wamid.${Buffer.from(`\x1c\x18\x0c${tel}\x15\x02\x00\x12\x18\x14${id}\x00`, 'latin1').toString('base64')}`, H1 = '3EB0A1B2C3D4E5F60718', H2 = '3AFFB1B2C3D4E5F60799';
+  assert.equal(claveCita(wamid('584240000000', H1)), H1); assert.equal(claveCita(wamid('584121112233', H1)), H1); assert.equal(claveCita('otra-cosa'), 'otra-cosa'); assert.equal(claveCita(undefined), null);
+  const T = [['a', 'AUDIFONOS S88'], ['b', 'RELOJ INTELIGENTE T900 ULTRA'], ['c', 'RELOJ INTELIGENTE T900 PROMAX L'], ['d', 'LAMPARA CUADRADAS'], ['e', 'WATCH 7'], ['f', 'WATCH 7 CON AUDIFONOS'], ['g', 'ROSA ETERNA']].map(([id, nombre]) => ({ id, nombre, precio: '$15,00', quedan: id === 'g' ? 0 : 4 }));
+  crecea.buscar_productos = () => ({ productos: T, encontrados: T.length, tasa_de_hoy: 500 }); env.PRECIOS = JSON.stringify(Object.fromEntries(T.map((p, i) => [p.nombre, 10 + i])));
+  const yo = async (t, id) => { const e = msj('yo', t); if (id) e.metadata = { quotedMessageId: wamid('584121112233', id) }; await manda(e); await pasa(3e3); return enviados.at(-1)[1]; };
+  let conv = 0, pide = ''; const cli = async (t, id, c = `h${++conv}`) => { const e = msj(c, t); if (id) e.metadata = { quotedMessageId: wamid('584240000000', id) }; await manda(e); await pasa(6e4); return enviados.filter((x) => x[0] === c).at(-1)?.[1]; };
+  await enciende(); ia = async (o) => { pide = o.messages.map((x) => x.content).join('\n'); return bien('¿De cuál producto?'); };
+  assert.equal(await cli('precio?', H1), '¿De cuál producto?');
+  // Nombre dudoso o desconocido: no anota nada y lo dice.
+  assert.match(await yo('historia t900', H1), /No anoté[^]*PROMAX/); assert.match(await yo('historia patineta', H1), /No encuentro «patineta»/); assert.match(await yo('historias'), /ninguna historia/);
+  assert.match(await yo('historia T900 Ultra', H1), /^Historia anotada:\n• RELOJ INTELIGENTE T900 ULTRA\n/); pide = '';
+  for (const t of ['precio?', 'Hola buenas tardes, qué precio tiene ese reloj?', 'presio', 'cuánto cuesta', 'info por favor']) assert.match(await cli(t, H1), /reloj inteligente T900 Ultra está en \$11 BCV\. ¿Te gustaría llevarlo\?$/, t);
+  assert.match(await cli('precio en bolívares', H1), /Bs [\d.,]+ a la tasa BCV de hoy/); assert.match(await cli('precio en divisas', H1), /\$15 en divisas/); assert.equal(pide, '');
+  // Si pregunta algo más, lo contesta la IA sabiendo de qué historia es.
+  await cli('sirve con iphone?', H1); assert.match(pide, /responde a la historia de: RELOJ INTELIGENTE T900 ULTRA/); assert.match(pide, /respondió a nuestra historia de WhatsApp de RELOJ/);
+  // Otra historia sin anotar, con una sola de hoy: la nombra y pregunta si es esa.
+  assert.match(await cli('precio', H2), /de nuestra historia está en \$11 BCV\. ¿Es el que te interesa\?$/); assert.match(await cli('precio'), /de nuestra historia/);
+  // Lámpara: desarmada y armada. Sueltas: lista de las de hoy.
+  assert.match(await yo('historia: lámpara de cubo', H2), /CUBO/); assert.match(await cli('precio', H2), /la lámpara cuadrada de cubo viene desarmada en \$13 BCV, y ya armada en \$18 BCV\. ¿Cómo la prefieres\?$/i);
+  assert.match(await yo('historias: s88'), /No me llegó a cuál historia/); assert.match(await cli('precio'), /historias de hoy:\n\n• [^\n]+\n• [^\n]+\n• [^\n]+\n\n¿Cuál te interesa\?$/); assert.match(await yo('historias'), /S88 \(sin enlazar\)/);
+  // Si ya se hablaba de un producto, «precio» es de ese.
+  pide = ''; await cli('tienen el s88?', null, 'z'); await cli('y el precio?', null, 'z'); assert.match(pide, /y el precio/);
+  // Los fallos que encontró Codex.
+  assert.match(await yo('historia correa T900 Ultra', H2), /No anoté/); assert.match(await yo('historia reloj watch 7', H2), /puede ser|anotada/); assert.match(await yo('historia reloj inteligente T900 Ultra', H1), /anotada/);
+  for (const t of ['¿Precio de los audífonos?', 'precio y venden relojes?', 'precio y tiene garantía?', 'precio y cuánto el delivery?', 'precio y pago móvil']) { pide = ''; await cli(t, H1); assert.notEqual(pide, '', t); }
+  { pide = ''; const e = msj('citado', 'precio'); e.metadata = { quotedMessageId: 'wamid.x', quotedMessage: { platformMessageId: 'y' } }; await manda(e); await pasa(6e4); assert.notEqual(pide, ''); }
+  assert.notEqual(claveCita(btoa('ABCDEF0123456789:1')), claveCita(btoa('ABCDEF0123456789:2')));
+  { env.NOCHE = '22-8'; const h = new Date(reloj - 4 * 36e5).getUTCHours(); await pasa(((23 - h + 24) % 24) * 36e5); await cli('precio', H1, 'noct'); await pasa(10 * 36e5); assert.match(enviados.filter((x) => x[0] === 'noct').at(-1)[1], /T900 Ultra está en/); delete env.NOCHE; await yo('historia T900 Ultra', H1); }
+  // Agotado lo explica la IA, y probando como cliente funciona igual.
+  await yo('historia rosa eterna', '3EB0FFFFFFFFFFFFFFFF'); pide = ''; await cli('precio', '3EB0FFFFFFFFFFFFFFFF'); assert.match(pide, /ROSA ETERNA/);
+  await yo('/cliente'); { const e = msj('yo', 'precio?'); e.metadata = { quotedMessageId: wamid('584121112233', H1) }; await manda(e); await pasa(2e4); assert.match(enviados.at(-1)[1], /T900 Ultra está en \$11 BCV/); } await yo('/admin');
+  // Al día siguiente ya no son las de hoy, pero la enlazada se reconoce si contestan tarde.
+  await pasa(25 * 36e5); await yo('estado'); assert.match(await cli('precio', H1), /T900 Ultra/); pide = ''; await cli('precio'); assert.match(pide, /precio/); assert.match(await yo('quitar historias'), /ya no tengo/); pide = ''; await cli('precio', H1); assert.match(pide, /precio/);
 });

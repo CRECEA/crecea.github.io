@@ -1,5 +1,5 @@
 // Bot de WhatsApp de Crecea. Zernio avisa de cada mensaje; cada conversación tiene su objeto Chat y el negocio, su objeto Tienda.
-import { MODELO, anotadas, atiende, atiendeDueno, porModelo, transmite } from './charla.js';
+import { MODELO, anotadas, atiende, atiendeDueno, deHistoria, porModelo, transmite } from './charla.js';
 import { Estudio, deEstudio } from './estudio.js';
 import { ARMADAS, GUIA, NOMBRES } from './guia.js';
 import { escucha, VOZ } from './voz.js';
@@ -35,6 +35,11 @@ const MODO = /^\s*(?:\/\s*|(?:modo|barra)\s+)(cliente|admin|administrador|due[n�
 // «responde 3: solo en negro» contesta la pregunta 3 de un cliente. También vale deslizar el mensaje de la pregunta.
 const RESPONDE = /^\s*(?:responde(?:r|le)?|respuesta|r)\s*(?:a\s+)?(?:la\s+)?(?:pregunta\s+)?(?:n\.?\s*º?\s*|#)?(\d+)\s*(?:[:.,)-]\s*|\s)([\s\S]*\S)/i;
 const pregunta = (x) => `Pregunta n.º ${x.n} de ${x.nombre || 'un cliente'}${x.tel ? ` (+${x.tel})` : ''}:\n«${x.q}»${x.dijo && plano(x.dijo) !== plano(x.q) ? `\nEscribió: «${x.dijo}»` : ''}\n\nNo tengo ese dato. Le dije que lo consulto y le aviso. Desliza este mensaje, escribe la respuesta y yo se la doy.`;
+// «historia T900 Ultra», respondiendo a la historia o suelto: de qué producto es. Duran un día, igual que en WhatsApp; las que tienen código, un poco más por quien contesta tarde.
+const HISTORIA = /^\s*(?:(?:esta|la|nueva)\s+)*(?:historia|estado)s?(?=\s*[:,-]|\s+(?:de(?:l)?|es|son|con|nueva)\b|\s+\S)(?:\s+(?:de(?:l| la| los| las)?|es|son|con|nueva|hoy)(?![\p{L}]))*\s*[:,-]?\s*([\s\S]+)$/iu, DE_ESTADO = /^\s*(?:(?:esta|la|nueva)\s+)*estado/i;
+const DURA = { sin: 24 * H, con: 48 * H };
+// Meta da a cada persona un código distinto para la misma historia, con el teléfono dentro: solo vale la parte del mensaje.
+export const claveCita = (id) => { if (!id) return null; try { const m = /[0-9A-F]{16,}(?![^]*[0-9A-F]{16})[^]*$/i.exec(atob(String(id).replace(/^wamid\./, '').replace(/-/g, '+').replace(/_/g, '/'))); if (m) return m[0].replace(/\0+$/, '').toUpperCase(); } catch { /* No venía así: vale entero. */ } return String(id); };
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
 // Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
@@ -93,7 +98,7 @@ export class Tienda {
   // Los chats pasados se leen en un objeto aparte, «estudio», para no estorbar al que atiende.
   alarm() { return this.estudio.alarm(); }
   async fetch(p) {
-    const d = await p.json(); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
+    const d = await p.json(); if (new URL(p.url).pathname === '/historias') return Response.json(await this.historias(d)); if (new URL(p.url).pathname === '/saber') return Response.json(await this.saber(d)); if (new URL(p.url).pathname === '/estudio') return Response.json(await this.estudio.orden(d)); if (new URL(p.url).pathname === '/consulta') return Response.json(await this.consulta(d));
     // «sinCupo»: desde cuándo falta. Empieza en 1 porque se publicó con el cupo agotado.
     const e = { encendido: false, humano: 0, duenos: {}, sinCupo: 1, ...(await this.s.get('e')) };
     if (d.humano) e.humano = Math.max(e.humano, d.humano);
@@ -118,6 +123,14 @@ export class Tienda {
     if (d.hecha && de(d.hecha.n)) de(d.hecha.n).r = d.hecha.r;
     if (Object.keys(d).length) await this.s.put('consultas', k);
     return { xs: k.xs, nueva, tomada, abiertas: k.xs.filter((x) => !x.r && !x.cerrada && ahora - x.ts < 23 * H) };
+  }
+  // De qué producto es cada historia: { clave, ps, ts }. Sin clave, solo se sabe que está puesta hoy.
+  async historias(d) {
+    const ahora = Date.now(); let xs = ((await this.s.get('historias')) || []).filter((x) => ahora - x.ts < (x.clave ? DURA.con : DURA.sin)); const igual = (a, b) => a.length === b.length && a.every((n) => b.includes(n));
+    if (d.quita) xs = [];
+    if (d.nueva) { const { clave, ps } = d.nueva; xs = xs.filter((x) => (clave && x.clave === clave ? false : !igual(x.ps, ps) || (x.clave && x.clave !== clave && clave) || (x.clave && !clave))); xs = [...xs, { clave: clave || null, ps, ts: ahora }].slice(-60); }
+    if (Object.keys(d).length) await this.s.put('historias', xs);
+    return { xs, hoy: [...new Set(xs.filter((x) => ahora - x.ts < DURA.sin).flatMap((x) => x.ps))] };
   }
   // Lo que le enseñan los dueños. Repetir la misma nota no la duplica.
   async saber(d) {
@@ -149,9 +162,11 @@ export class Chat {
     // Apagado no se guarda lo que escriben los clientes; solo que alguien de la tienda los atendió.
     if (!dueno && !t.encendido) return this.s.setAlarm(ahora + TIEMPOS.guarda);
     const tipo = m.attachments?.[0]?.type, texto = [m.text?.trim().slice(0, 1500), tipo && (SOLO[tipo] || SOLO.file), e.metadata?.referredProduct && '[pregunta por un producto del catálogo que no puedes ver: pregunta cuál es]'].filter(Boolean).join(' ') || '[mensaje sin texto]';
-    const charla = [...((await this.s.get('charla')) || []), { id: m.platformMessageId, de: sale ? 'tienda' : 'cliente', t: texto, ts }]; await this.s.put('charla', charla.slice(-24));
+    // Si responde a algo, su código: puede ser una historia de la tienda.
+    const hist = sale ? null : claveCita(e.metadata?.quotedMessageId);
+    const charla = [...((await this.s.get('charla')) || []), { id: m.platformMessageId, de: sale ? 'tienda' : 'cliente', t: texto, ts, ...(hist && { hist }), ...(hist && e.metadata.quotedMessage && { citado: true }) }]; await this.s.put('charla', charla.slice(-24));
     if (sale && dueno) return;
-    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto, ...(tipo === 'audio' && m.attachments[0].url && { audio: m.attachments[0].url }), ...(dueno && e.metadata?.quotedMessageId && { cita: [e.metadata.quotedMessageId, e.metadata.quotedMessage?.platformMessageId].filter(Boolean) }) });
+    const pend = (await this.s.get('pend')) || []; if (!sale && (dueno || ahora - ((await this.s.get('humano')) || 0) > TIEMPOS.chat)) pend.push({ id: m.platformMessageId, ts: ahora, m: ts, t: texto, ...(hist && { hist }), ...(tipo === 'audio' && m.attachments[0].url && { audio: m.attachments[0].url }), ...(dueno && e.metadata?.quotedMessageId && { cita: [e.metadata.quotedMessageId, e.metadata.quotedMessage?.platformMessageId].filter(Boolean) }) });
     await this.s.put({ pend, conv: { id: m.conversationId, cuenta: e.account.id, nombre: m.sender?.name && !sale ? m.sender.name : e.conversation?.participantName || '', tel, dueno } });
     // Probando como cliente espera lo mismo que con uno de verdad.
     const rapido = dueno && (pend.some((x) => esOrden(x.t)) || !(ahora - ((await this.s.get('modo')) || 0) < TIEMPOS.modo));
@@ -209,8 +224,8 @@ export class Chat {
     let sal = await this.s.get('salida'); if (sal && !sal.intentada && !mismos(sal.para, pend)) sal = null;
     const ya = noche(this.env); if (ya && !sal?.intentada) return this.deNoche(conv, pend, ya);
     if (!sal) {
-      pend = await this.oye(conv, pend); const saber = await this.saber(), [d, ps] = await this.catalogo(saber), { abiertas } = await tienda(this.env)('consulta');
-      const r = await atiende(this.env.AI, { ...d, ANOCHE: pend.some((x) => noche(this.env, x.ts)), PREGUNTADO: abiertas.filter((x) => x.conv === conv.id).map((x) => x.q) }, ps, (await this.s.get('charla')).slice(-Math.max(16, pend.length + 4)), saber.notas.map((x) => x.t));
+      pend = await this.oye(conv, pend); const saber = await this.saber(), [d, ps] = await this.catalogo(saber), { abiertas } = await tienda(this.env)('consulta'), [charla, HISTORIAS] = await this.conHistorias(await this.s.get('charla'));
+      const r = await atiende(this.env.AI, { ...d, HISTORIAS, PEND: pend.map((x) => x.id), ANOCHE: pend.some((x) => noche(this.env, x.ts)), PREGUNTADO: abiertas.filter((x) => x.conv === conv.id).map((x) => x.q) }, ps, charla.slice(-Math.max(16, pend.length + 4)), saber.notas.map((x) => x.t));
       // Mientras pensaba pudo escribir el cliente o alguien de la tienda: entonces esto ya no vale.
       if (!mismos((await this.s.get('pend')) || [], pend)) return;
       sal = { ...r, clave: crypto.randomUUID(), para: pend }; await this.s.put('salida', sal);
@@ -273,9 +288,28 @@ export class Chat {
     return null;
   }
 
+  // A cada mensaje que responde a una historia conocida le pone de qué producto es. Devuelve también las de hoy.
+  async conHistorias(charla) { const { xs, hoy } = await obj(this.env.TIENDA, 'tienda')('historias'); return [charla.map((x) => { const h = x.hist && xs.find((y) => y.clave === x.hist); return h ? { ...x, historia: h.ps } : x; }), hoy]; }
+  // «historia …»: guarda de qué producto es la historia. Null si habla de otra cosa.
+  async deHistoria(p, texto, orden) {
+    const pide = obj(this.env.TIENDA, 'tienda'), clave = claveCita(p.cita?.[0]);
+    if (/^(?:quita|quitar|borra|borrar|olvida|elimina|eliminar) (?:las |la |todas las )?historias?(?: de hoy)?$/.test(orden)) { await pide('historias', { quita: true }); return { texto: 'Listo, ya no tengo ninguna historia anotada.', conserva: true }; }
+    if (/^(?:las |mis )?historias?(?: de hoy)?$/.test(orden)) {
+      if (clave) return { texto: 'Dime de qué producto es esa historia. Respóndele otra vez con, por ejemplo: «historia T900 Ultra».', conserva: true };
+      const { xs, hoy } = await pide('historias'); return { texto: hoy.length ? `Historias de hoy:\n${hoy.map((x) => `• ${x}${xs.some((y) => y.clave && y.ps.includes(x)) ? '' : ' (sin enlazar)'}`).join('\n')}\n\nPara quitarlas: «quitar historias».` : 'No tengo ninguna historia anotada hoy. Responde a la historia de la tienda desde tu WhatsApp con, por ejemplo: «historia T900 Ultra».', conserva: true };
+    }
+    const m = HISTORIA.exec(texto); if (!m || (DE_ESTADO.test(texto) && !clave)) return null;
+    if (p.voz) return { texto: 'La historia escríbemela, por favor, para no confundir el modelo. Por ejemplo: «historia T900 Ultra».', conserva: true };
+    const { van, dudas } = deHistoria((await this.catalogo(await this.saber()))[1], m[1]);
+    if (dudas.length || !van.length) return { texto: `No anoté la historia. ${dudas.map(({ t, ns }) => (ns.length ? `«${t}» puede ser:\n${ns.slice(0, 8).map((x) => `• ${x}`).join('\n')}` : `No encuentro «${t}» en Crecea.`)).join('\n\n')}\n\nEscríbemela otra vez con el nombre completo${clave ? ', respondiendo a la historia' : ''}.`, conserva: true };
+    // Sueltas, cada producto es de una historia distinta; respondiendo, son todos de esa.
+    if (clave) await pide('historias', { nueva: { clave, ps: van } }); else for (const x of van) await pide('historias', { nueva: { ps: [x] } });
+    const lista = van.map((x) => `• ${x}`).join('\n');
+    return { texto: clave ? `Historia anotada:\n${lista}\n\nA quien responda a esa historia preguntando el precio se lo doy directo.` : `Historias de hoy anotadas:\n${lista}\n\nNo me llegó a cuál historia te refieres. Si alguien pregunta solo «precio», le doy ${van.length > 1 ? 'los precios de las historias de hoy' : 'ese precio'}. Para que sepa exactamente cuál es, responde a la historia de la tienda desde tu WhatsApp con «historia ${van[0]}».`, conserva: true };
+  }
   // Contesta como a un cliente, sin enviarle nada a nadie más.
-  async ensaya(texto) {
-    const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto || 'Hola', ts: Date.now() }], saber = await this.saber(), a = await atiende(this.env.AI, ...(await this.catalogo(saber)), ens, saber.notas.map((x) => x.t));
+  async ensaya(texto, hist) {
+    const antes = ((await this.s.get('ensayo')) || []).filter((x) => Date.now() - x.ts < H / 2), ens = [...antes, { de: 'cliente', t: texto || 'Hola', ts: Date.now(), ...(hist && { hist }) }], saber = await this.saber(), [d, ps] = await this.catalogo(saber), [charla, HISTORIAS] = await this.conHistorias(ens), a = await atiende(this.env.AI, { ...d, HISTORIAS }, ps, charla, saber.notas.map((x) => x.t));
     await this.s.put('ensayo', [...ens, { de: 'tienda', t: anotadas(a.fotos, a.texto || '(no contesto)'), ts: Date.now() }].slice(-16)); return { fotos: a.fotos, texto: `${a.texto || '(Aquí no contestaría nada.)'}${a.consulta ? `\n\n(Aquí les preguntaría a ustedes: «${a.consulta}»)` : a.falta ? `\n\n(No tengo guardados los datos ${a.falta}. Escribe /admin y enséñamelos: «${/Binance/.test(a.falta) ? 'Aprende: Binance, correo…, alias…' : 'Aprende: pago móvil, teléfono…, cédula…, banco…'}».)` : a.persona ? '\n\n(Aquí les avisaría para que lo atiendan.)' : ''}` };
   }
   async alDueno(conv, pend) {
@@ -298,11 +332,12 @@ export class Chat {
       } else if (pasa) { await this.s.delete(['modo', 'ensayo']); r = { texto: `${cliente ? 'Modo administrador: ya puedes anotar ventas, ver el inventario y enseñarme.' : 'Ya estás en modo administrador.'}`, conserva: !cliente, cierra: cliente }; }
       else if (/^(encender|prender|activar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: true }); r = { texto: 'Clientes encendido: desde ahora contesto yo. Si alguien de ustedes escribe desde el teléfono, me aparto.', conserva: true }; }
       else if (/^(apagar|desactivar|pausar) clientes$/.test(orden)) { await tienda(this.env)('estado', { encendido: false }); r = { texto: 'Clientes apagado: no contesto a nadie. Tus ventas las sigo anotando.', conserva: true }; }
-      else if (cliente && /^[\s>«»"“”*]*(?:aprende|apr[eé]ndete)\s*[:,]/i.test(texto)) r = { texto: 'Eso no lo guardé: estás en modo cliente y aquí no aprendo nada.\n\nEscribe /admin y mándamelo otra vez.', cierra: true };
-      else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n')); await this.s.put('modo', Date.now()); r = { ...t, cierra: true }; }
+      else if (cliente && /^[\s>«»"“”*]*(?:(?:aprende|apr[eé]ndete)\s*[:,]|historias?\s*:)/i.test(texto)) r = { texto: 'Eso no lo guardé: estás en modo cliente y aquí no aprendo nada.\n\nEscribe /admin y mándamelo otra vez.', cierra: true };
+      else if (cliente) { const t = await this.ensaya(van.map((x) => x.t).join('\n'), van.findLast((x) => x.hist)?.hist); await this.s.put('modo', Date.now()); r = { ...t, cierra: true }; }
       else if (p.t === VOZ) r = { texto: 'No pude entender esa nota de voz. ¿Me lo escribes o la grabas otra vez?', conserva: true };
       else if ((r = await deEstudio((d) => obj(this.env.TIENDA, 'estudio')('estudio', d), (d) => obj(this.env.TIENDA, 'tienda')('saber', d), { conv: conv.id, cuenta: conv.cuenta, clave: p.id }, texto, orden))) { /* Hablaba de los chats pasados o de sus propuestas. */ }
       else if ((r = await this.deConsulta(p, texto, orden))) { /* Era la respuesta a una pregunta de un cliente. */ }
+      else if ((r = await this.deHistoria(p, texto, orden))) { /* Decía de qué producto es una historia. */ }
       else if (guardada && p.voz && acepta) r = { texto: `Para ${guardada.anula ? 'anular' : 'guardar'} la venta necesito que me lo escribas: SÍ.`, conserva: true };
       else if (dictado && acepta && !repite) r = { texto: 'Por seguridad, eso confírmalo por escrito. Mándamelo otra vez y después escribe SÍ.', conserva: true };
       else if (guardada && !prop) r = { texto: `Ese mensaje me llegó antes de que vieras el resumen. Revísalo y dime si ${guardada.anula ? 'anulo' : 'guardo'} la venta: SÍ o NO.`, conserva: true };
