@@ -43,20 +43,27 @@ const DURA = 24 * H;
 export const claveCita = (id) => { if (!id) return null; try { const m = /[0-9A-F]{16,}(?![^]*[0-9A-F]{16})[^]*$/i.exec(atob(String(id).replace(/^wamid\./, '').replace(/-/g, '+').replace(/_/g, '/'))); if (m) return m[0].replace(/\0+$/, '').toUpperCase(); } catch { /* No venía así: vale entero. */ } return String(id); };
 const mismos = (a, b) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const nombreFijo = (x) => plano(x).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim(), redondo = (t) => t.replace(/,00$/, ''), NOTAS = 40;
-// Precios BCV con los que empieza: secreto PRECIOS, { "nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos.
-// Fotos del catálogo de cada producto: la web publica assets/fotos/fotos.json, { "nombre": ["archivo.jpg"] }. Si no carga, el bot sigue sin fotos.
-let album = { en: 0, de: {} };
+// Precios BCV: los de la web (assets/fotos/precios.json, { id en Crecea: dólares }) y, para lo que no está en ella o si no carga, el secreto PRECIOS,
+// { "id o nombre del producto": dólares }. Los que se enseñan por chat mandan sobre estos. Se busca antes por id: los nombres los cambian.
+// Fotos del catálogo de cada producto: la web publica assets/fotos/fotos.json, { "id o nombre": ["archivo.jpg"] }. Si no carga, el bot sigue sin fotos.
+const clave = (k) => (/^[\da-f]{8}-[\da-f-]{27}$/.test(k) ? k : nombreFijo(k)), suyo = (de, p) => de[p.id] ?? de[nombreFijo(p.nombre)];
+let album = { en: 0, de: {} }, dePrecios = { en: 0, de: {} };
+async function preciosDe(env) {
+  if (Date.now() - dePrecios.en >= 10 * MIN) try { const r = await fetch(`${env.WEB}/assets/fotos/precios.json`, { signal: AbortSignal.timeout(8 * S) }); if (!r.ok) throw new Error(r.status); dePrecios = { en: Date.now(), de: Object.fromEntries(Object.entries(await r.json()).filter(([, v]) => v > 0).map(([k, v]) => [clave(k), Math.round(v * 100)])) }; }
+  catch (x) { console.error('Precios:', x?.message); dePrecios.en = Date.now() - 9 * MIN; }
+  return { ...inicial(env), ...dePrecios.de };
+}
 async function fotosDe(env) {
   if (Date.now() - album.en < 10 * MIN) return album.de;
   const base = `${env.WEB}/assets/fotos/`;
-  try { const r = await fetch(`${base}fotos.json`, { signal: AbortSignal.timeout(8 * S) }); if (!r.ok) throw new Error(r.status); const de = {}; for (const [k, v] of Object.entries(await r.json())) de[nombreFijo(k)] = v.filter((x) => /^[\w-]+\.(jpg|png|mp4)$/.test(x)).map((x) => base + x); album = { en: Date.now(), de }; }
+  try { const r = await fetch(`${base}fotos.json`, { signal: AbortSignal.timeout(8 * S) }); if (!r.ok) throw new Error(r.status); const de = {}; for (const [k, v] of Object.entries(await r.json())) de[clave(k)] = v.filter((x) => /^[\w-]+\.(jpg|png|mp4)$/.test(x)).map((x) => base + x); album = { en: Date.now(), de }; }
   catch (x) { console.error('Fotos:', x?.message); album.en = Date.now() - 9 * MIN; }
   return album.de;
 }
 // Los dueños también dicen «q10», pero Crecea lo tiene con otro nombre.
 const suNombre = (x) => { if (typeof x !== 'string') return x; const xs = Object.entries(NOMBRES).filter(([k, [n]]) => !porModelo(k, x) && porModelo(n, x)); return xs.length === 1 ? xs[0][0] : x; };
 const aCrecea = (n, a) => (n === 'buscar_productos' && a?.texto ? { ...a, texto: suNombre(a.texto) } : n === 'preparar_venta' ? { ...a, productos: a.productos.map((p) => ({ ...p, producto: suNombre(p.producto) })) } : a);
-const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = nombreFijo(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
+const inicial = (env) => { const r = {}; try { for (const [k, v] of Object.entries(JSON.parse(env.PRECIOS || '{}'))) { const n = clave(k), c = Math.round(v * 100); r[n] = n in r && r[n] !== c ? 0 : c; } } catch { console.error('PRECIOS no se puede leer'); } return r; };
 const tienda = (env) => obj(env.TIENDA, 'tienda');
 async function crecea(env, name, a) {
   const r = await env.CRECEA.fetch('https://crecea/mcp', { method: 'POST', headers: { authorization: `Bearer ${env.LLAVE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) });
@@ -149,7 +156,7 @@ export class Tienda {
       const g = await this.s.get('web'), edad = g ? Date.now() - g.en : Infinity; if (edad < 2 * MIN) return g.r;
       try {
         const n = await crecea(this.env, 'buscar_productos', {}); if (n.error || !n.productos?.length) throw new Error(n.error || 'sin productos');
-        if (n.encontrados > n.productos.length) throw new Error('lista incompleta'); const { precios } = await tienda(this.env)('saber'), base = inicial(this.env), r = { productos: n.productos.map((x) => { const c = precios[x.id] ?? base[nombreFijo(x.nombre)] ?? 0; return { id: x.id, hay: x.quedan > 0, ...paraWeb({ ...x, nombre: NOMBRES[nombreFijo(x.nombre)]?.[0] || x.nombre }), ...(c > 0 && { precio: c / 100 }) }; }) };
+        if (n.encontrados > n.productos.length) throw new Error('lista incompleta'); const { precios } = await tienda(this.env)('saber'), base = await preciosDe(this.env), r = { productos: n.productos.map((x) => { const c = precios[x.id] ?? suyo(base, x) ?? 0; return { id: x.id, hay: x.quedan > 0, ...paraWeb({ ...x, nombre: NOMBRES[nombreFijo(x.nombre)]?.[0] || x.nombre }), ...(c > 0 && { precio: c / 100 }) }; }) };
         await this.s.put('web', { en: Date.now(), r }); return r;
       } catch (x) { console.error('Web:', x?.message); return edad < H ? g.r : {}; }
     })().finally(() => { this.leyendo = null; });
@@ -459,9 +466,9 @@ export class Chat {
     await this.s.put('aviso', Date.now());
   }
   async saber() {
-    const pide = obj(this.env.TIENDA, 'tienda'), base = inicial(this.env), [k, album] = await Promise.all([pide('saber'), fotosDe(this.env)]); k.fotos = (p) => album[nombreFijo(p.nombre)] || [];
+    const pide = obj(this.env.TIENDA, 'tienda'), [k, album, base] = await Promise.all([pide('saber'), fotosDe(this.env), preciosDe(this.env)]); k.fotos = (p) => suyo(album, p) || [];
     // Precio en bolívares a tasa BCV; null si nadie lo ha puesto. El de divisas es el de Crecea.
-    k.centavos = (p) => k.precios[p.id] ?? base[nombreFijo(p.nombre)] ?? 0; k.bcv = (p) => (k.centavos(p) > 0 ? `${redondo(usd(k.centavos(p)))} BCV` : null);
+    k.centavos = (p) => k.precios[p.id] ?? suyo(base, p) ?? 0; k.bcv = (p) => (k.centavos(p) > 0 ? `${redondo(usd(k.centavos(p)))} BCV` : null);
     k.bs = (p, tasa) => (tasa && k.centavos(p) > 0 ? bs(usdABs(k.centavos(p), Math.round(tasa * 1e4))) : null);
     k.cambia = async (d) => { const r = await pide('saber', d); k.notas = r.notas; k.precios = r.precios; return r; };
     return k;

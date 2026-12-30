@@ -13,12 +13,13 @@ class Alma { constructor() { this.m = new Map(); this.a = null; }
   async get(k) { return structuredClone(this.m.get(k)); } async put(k, v) { for (const [a, b] of typeof k === 'string' ? [[k, v]] : Object.entries(k)) this.m.set(a, structuredClone(b)); }
   async delete(k) { for (const x of [k].flat()) this.m.delete(x); } async setAlarm(t) { this.a = t; } async deleteAll() { this.m.clear(); this.a = null; } }
 const espacio = (Clase) => { const os = new Map(); return { os, idFromName: (n) => n, get: (n) => { if (!os.has(n)) { const storage = new Alma(); os.set(n, Object.assign(new Clase({ storage }, env), { storage })); } return { fetch: (u, o) => os.get(n).fetch(new Request(u, o)) }; } }; };
+let EN_WEB = {};
 beforeEach(() => {
-  reloj = 1.8e12; enviados = []; falla = 0; ia = async () => bien('Hola'); crecea = { buscar_productos: () => ({ productos: PS, encontrados: 2, metodos_de_pago: ['zinli'] }) };
+  EN_WEB = {}; reloj = 1.8e12; enviados = []; falla = 0; ia = async () => bien('Hola'); crecea = { buscar_productos: () => ({ productos: PS, encontrados: 2, metodos_de_pago: ['zinli'] }) };
   env = { FIRMA: 'f', LLAVE: 'll', ZERNIO: 'z', CUENTA: 'cta', DUENOS: '+58 412-1112233', NOMBRE: 'T', CATALOGO: CAT, WEB: 'https://t.com', DATOS: '', SIN_PAUSA: true, PRECIOS: '{"Audífonos s88": 18}', AI: { run: async (m, o) => ({ response: await ia(o) }) },
     CRECEA: { fetch: async (u, o) => { const { params: q } = JSON.parse(o.body), r = await crecea[q.name](q.arguments); return Response.json({ jsonrpc: '2.0', id: 1, result: { isError: !!r.error, content: [{ type: 'text', text: r.error || JSON.stringify(r) }] } }); } } };
   env.CHAT = espacio(Chat); env.TIENDA = espacio(Tienda); chats = env.CHAT.os;
-  globalThis.fetch = async (u, o) => { if (u.endsWith('/fotos.json')) return Response.json(ALBUM); if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
+  globalThis.fetch = async (u, o) => { if (u.endsWith('/fotos.json')) return Response.json(ALBUM); if (u.endsWith('/precios.json')) return Response.json(EN_WEB); if (u.endsWith('/typing')) return Response.json({}); if (falla-- > 0) return new Response('no', { status: 500 }); enviados.push([u.split('/').at(-2), JSON.parse(o.body).message, o.headers['idempotency-key']]); return Response.json({}); };
 });
 test.after(() => { Date.now = real; });
 let n = 0;
@@ -729,4 +730,11 @@ test('la web solo recibe qué está agotado, sin cantidades, y aguanta si Crecea
   crecea.buscar_productos = () => ({ productos: [{ id: 'nuevo-1', nombre: 'POP', quedan: 2 }, { id: 'nuevo-2', nombre: 'OTRO', quedan: 0 }, { id: 'nuevo-3', nombre: 'MAS', quedan: 1 }] }); reloj += 5 * 6e4;
   const r = await foto('nuevo-1'); assert.deepEqual([r.status, r.headers.get('content-type'), [...new Uint8Array(await r.arrayBuffer())]], [200, 'image/webp', [0, 1, 2]]); await foto('nuevo-1'); assert.equal(f, 1);
   assert.equal((await foto('nuevo-2')).status, 404); assert.equal((await foto('ajeno')).status, 404); assert.equal(f, 1); datos = 'data:text/html;base64,AAEC'; assert.equal((await foto('nuevo-3')).status, 404);
+});
+test('el precio de la web manda sobre el de partida y va por el id, aunque cambien el nombre', async () => {
+  const id = '40d60b23-a44f-424f-a21a-67425971faf5', otro = '4c5602ce-05a3-4c95-acd7-aca5d7dd2d0e', precio = async () => JSON.parse(await (await bot.fetch(new Request('https://x/existencias'), env)).text()).productos.map((x) => x.precio);
+  crecea.buscar_productos = () => ({ productos: [{ id, nombre: 'WATCH 7 NUEVO', precio: '$20', quedan: 2 }, { id: otro, nombre: 'OTRO', precio: '$9', quedan: 1 }, { id: 'n', nombre: 'WATCH 7', precio: '$9', quedan: 1 }] });
+  EN_WEB = { [id]: 25 }; env.PRECIOS = JSON.stringify({ [id]: 28, [otro]: 12, 'watch 7': 30 }); reloj += 2e9; assert.deepEqual(await precio(), [25, 12, 30]);
+  // Si la web no contesta, vale lo último leído.
+  const f = globalThis.fetch; globalThis.fetch = async (u, o) => (u.endsWith('.json') ? new Response('no', { status: 500 }) : f(u, o)); reloj += 11 * 6e4; const r = await precio(); assert.deepEqual(r, [25, 12, 30]); globalThis.fetch = f;
 });

@@ -27,4 +27,4 @@ export const NOMBRES = { 'lampara cuadradas': ['LÁMPARA CUADRADA DE CUBO', 'tul
   'gt56 reloj inteligente rosa': ['RELOJ GTS 6', 'gt56'], 'h111 reloj inteligente negro': ['RELOJ H11', 'h111'], 'reloj inteligente mini 11': ['RELOJ MINI SERIE 11'],
   'reloj apple nike': ['RELOJ APPLE SERIE 11 NIKE'], 'reloj inteligente apple': ['RELOJ APPLE SERIE 11 AAA'], 'watch 7': ['RELOJ WATCH 7 MAX'], 'samsung galaxy watch7': ['RELOJ SAMSUNG GALAXY WATCH 7 RÉPLICA AAA'] };
 // Lámparas que también se venden armadas, por 5 $ más tanto en BCV como en divisas.
-export const ARMADAS = { de: /hexagonal|cuadrada|^nube|cubo/, mas: 500 };
+export const ARMADAS = { de: /hexagonal|cuadrada|^nube|lampara.*nube|cubo/, mas: 500 };
